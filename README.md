@@ -2,9 +2,15 @@
 
 Kotlin + Jetpack Compose + Material 3 的离线 Android 密码管理器。最低 Android 9 / API 28，编译和目标 SDK 为 36。运行时无需联网；首次构建需要下载依赖。
 
-## 更新到 1.3.0
+## 下载与安装
 
-在旧版「设置 → 导出加密备份」保存文件和独立口令，然后打开 `LocalVault-1.3.0-update.apk`，选择「更新」。新包沿用旧版的应用 ID 和签名，保留原有条目、PIN、生物识别设置和已保存的草稿。若 Android 提示签名冲突，先保留原应用，核对安装包与备份。
+适用于 Android 9 及更新版本。[下载 1.3.0 APK](https://github.com/qcp0515/LocalVault/releases/download/v1.3.0/LocalVault-1.3.0-update.apk) · [查看所有版本](https://github.com/qcp0515/LocalVault/releases)
+
+1. 在手机上打开下载的 `LocalVault-1.3.0-update.apk`。如果系统询问是否允许当前浏览器或文件管理器安装应用，按页面提示授权。
+2. 第一次安装时选择「安装」，打开应用后设置 PIN。已安装旧版时，先从旧版「设置 → 导出加密备份」保存文件和独立口令，再选择「更新」，保留原应用和已有条目。
+3. 如果 Android 提示签名冲突，先保留原应用及备份，再核对安装包。
+
+直接安装 APK 无需电脑、Android Studio 或 Gradle。
 
 ### 版本更新说明
 
@@ -35,7 +41,7 @@ Kotlin + Jetpack Compose + Material 3 的离线 Android 密码管理器。最低
 - 加密 JSON 备份与事务导入；独立备份口令，同 ID 默认跳过，可明确选择覆盖。
 - 靛蓝、松绿、紫罗兰、琥珀、石墨灰五种主题色，独立设置跟随系统、浅色或深色。
 
-## 构建与安装
+## 从源码构建（开发者）
 
 需要 JDK 17、支持 AGP 8.13.2 的 Android Studio、Android SDK Platform 36 和 Build Tools 35.0.0。依赖版本集中在 `gradle/libs.versions.toml`，Gradle Wrapper 使用 8.13 并校验分发包 SHA-256。直接依赖均固定版本。
 
@@ -161,4 +167,4 @@ Room 当前为版本 3，`app/schemas` 保存了三个版本。Room 自动迁移
 - [OWASP 密码存储建议](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 - [Android 剪贴板](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste)
 
-第三方组件遵循各自许可证。源码中的测试 PIN、备份口令和测试密码均为合成样例，不用于应用运行时。
+项目源码采用 [MIT 许可证](LICENSE)。第三方组件遵循各自许可证。源码中的测试 PIN、备份口令和测试密码均为合成样例，不用于应用运行时。
