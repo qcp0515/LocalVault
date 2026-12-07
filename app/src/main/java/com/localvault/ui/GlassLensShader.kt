@@ -80,3 +80,27 @@ half4 main(float2 coord) {
     float2 refractedCoord = coord + d * grad;
     return content.eval(refractedCoord);
 }"""
+
+// Magnify through the centre while keeping the meniscus near the actual scene coordinate.
+// This distinct outer band can bend page text even when it sits beyond the stationary plate.
+internal const val MovingCapsuleShader = """
+uniform shader scene;
+uniform float2 extent;
+uniform float rimWidth;
+
+half4 main(float2 xy) {
+    float2 halfSize = extent * 0.5;
+    float2 p = xy - halfSize;
+    float radius = min(halfSize.x, halfSize.y);
+    float2 spine = clamp(p, radius - halfSize, halfSize - radius);
+    float2 outward = p - spine;
+    float len = length(outward);
+    float depth = max(radius - len, 0.0);
+    float centre = smoothstep(0.0, rimWidth * 1.6, depth);
+    float band = clamp(depth / rimWidth, 0.0, 1.0);
+    float2 normal = outward / max(len, 0.001);
+    float2 sampleAt = xy - p * (0.16 * centre)
+        + normal * (rimWidth * 0.46 * sin(3.14159 * band));
+    return scene.eval(clamp(sampleAt, float2(0.5), extent - float2(0.5)));
+}
+"""

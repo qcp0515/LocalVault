@@ -107,7 +107,7 @@ fun VaultHome(
     BackHandler(child is Page.Detail) { child = null }
     val density = LocalDensity.current
     val showDock = destination is Page.Tab && WindowInsets.ime.getBottom(density) == 0
-    val backdrop = if (showDock && android.os.Build.VERSION.SDK_INT >= 31) rememberGraphicsLayer() else null
+    val backdrop = if (showDock) rememberGraphicsLayer() else null
     var sourceOrigin by remember { mutableStateOf(Offset.Zero) }
     var dockHeight by remember { mutableStateOf(62.dp) }
     val clearance = if (showDock) dockHeight + 28.dp else 20.dp
@@ -160,7 +160,7 @@ fun VaultHome(
                 }
             }
         }
-        if (showDock) {
+        if (backdrop != null) {
             VaultNavigation(tab, selectTab, backdrop, { sourceOrigin },
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 10.dp)
                     .widthIn(max = 388.dp).fillMaxWidth()
