@@ -3,10 +3,27 @@ package com.localvault.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -63,7 +80,7 @@ internal fun EntryCategory.glyph() = when (this) {
 private sealed interface Page {
     data class Tab(val index: Int) : Page
     data class Detail(val entry: EntrySummary) : Page
-    data class Editor(val entry: EntrySummary?) : Page
+    data class Editor(val entry: EntrySummary?, val fromDetail: Boolean = false) : Page
 }
 
 private val Page.depth get() = when (this) {
@@ -80,13 +97,28 @@ fun VaultHome(
     var child by remember { mutableStateOf<Page?>(null) }
     val destination = child ?: Page.Tab(tab)
     val listState = rememberLazyListState()
+    var revealEntry by remember { mutableStateOf<String?>(null) }
+    var actionsForId by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var deleting by remember { mutableStateOf<EntrySummary?>(null) }
     var showExport by remember { mutableStateOf(false) }
     var showPin by remember { mutableStateOf(false) }
     val importUri by model.importUri.collectAsStateWithLifecycle()
     BackHandler(child is Page.Detail) { child = null }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        AnimatedContent(destination, modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(), label = "vaultPages",
+    val density = LocalDensity.current
+    val showDock = destination is Page.Tab && WindowInsets.ime.getBottom(density) == 0
+    val backdrop = if (showDock && android.os.Build.VERSION.SDK_INT >= 31) rememberGraphicsLayer() else null
+    var sourceOrigin by remember { mutableStateOf(Offset.Zero) }
+    var dockHeight by remember { mutableStateOf(62.dp) }
+    val clearance = if (showDock) dockHeight + 28.dp else 20.dp
+    val capture = if (backdrop == null) Modifier else Modifier
+        .onGloballyPositioned { sourceOrigin = it.positionInRoot() }
+        .drawWithContent {
+            backdrop.record { this@drawWithContent.drawContent() }
+            drawLayer(backdrop)
+        }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
+        AnimatedContent(destination, modifier = Modifier.fillMaxSize().clipToBounds().then(capture), label = "vaultPages",
             transitionSpec = {
                 val from = initialState
                 val to = targetState
@@ -104,35 +136,42 @@ fun VaultHome(
                 }
             Column(Modifier.widthIn(max = 720.dp).fillMaxSize().then(input).padding(horizontal = 20.dp)) {
                 when (page) {
-                    is Page.Editor -> EntryEditor(model, page.entry?.id, active = page == destination) {
-                        if (page == destination) child = page.entry?.let { Page.Detail(it) }
+                    is Page.Editor -> EntryEditor(model, page.entry?.id, active = page == destination, createdEntry = { id ->
+                        if (page == destination) {
+                            revealEntry = id
+                            child = null
+                        }
+                    }) {
+                        if (page == destination) child = if (page.fromDetail) page.entry?.let { Page.Detail(it) } else null
                     }
                     is Page.Detail -> EntryDetail(model, page.entry.id,
                         { if (page == destination) child = null },
-                        { if (page == destination) child = Page.Editor(page.entry) },
+                        { if (page == destination) child = Page.Editor(page.entry, fromDetail = true) },
                         { if (page == destination) deleting = page.entry })
                     is Page.Tab -> {
                         VaultHeader(listOf("密码库", "密码生成器", "设置")[page.index], lock)
                         when (page.index) {
-                            0 -> EntryList(model, entries, listState, create = { child = Page.Editor(null) }, open = { child = Page.Detail(it) })
-                            1 -> GeneratorPanel(model)
-                            else -> SettingsPanel(model, biometric, { showExport = true }, import, verify, { showPin = true })
+                            0 -> EntryList(model, entries, listState, clearance, revealEntry, actionsForId,
+                                onRevealed = { revealEntry = null }, create = { child = Page.Editor(null) }, open = { child = Page.Detail(it) }, actions = { actionsForId = it.id })
+                            1 -> GeneratorPanel(model, clearance)
+                            else -> SettingsPanel(model, clearance, biometric, { showExport = true }, import, verify, { showPin = true })
                         }
                     }
                 }
             }
         }
-        AnimatedVisibility(destination is Page.Tab,
-            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, windowInsets = WindowInsets(0)) {
-                listOf("密码库", "生成器", "设置").forEachIndexed { index, title ->
-                    NavigationBarItem(selected = tab == index, onClick = { if (child == null) selectTab(index) },
-                        icon = { VaultIcon(listOf(Glyph.VAULT, Glyph.SPARK, Glyph.SETTINGS)[index]) },
-                        label = { Text(title) })
-                }
-            }
+        if (showDock) {
+            VaultNavigation(tab, selectTab, backdrop, { sourceOrigin },
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 10.dp)
+                    .widthIn(max = 388.dp).fillMaxWidth()
+                    .onSizeChanged { dockHeight = with(density) { it.height.toDp() } })
         }
+    }
+    entries.firstOrNull { it.id == actionsForId }?.let { entry ->
+        EntryActions(entry, dismiss = { actionsForId = null },
+            copyUser = { model.copy(entry.username) }, copyPassword = { model.copyEntry(entry.id) },
+            favorite = { scope.launch { model.favorite(entry.id, !entry.favorite) } },
+            edit = { child = Page.Editor(entry) }, delete = { deleting = entry })
     }
     deleting?.let { entry ->
         AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除条目？") },
@@ -161,7 +200,7 @@ private fun VaultHeader(title: String, lock: () -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<EntrySummary>, listState: LazyListState, create: () -> Unit, open: (EntrySummary) -> Unit) {
+private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<EntrySummary>, listState: LazyListState, clearance: Dp, revealEntry: String?, actionsForId: String?, onRevealed: () -> Unit, create: () -> Unit, open: (EntrySummary) -> Unit, actions: (EntrySummary) -> Unit) {
     val query by model.search.collectAsStateWithLifecycle()
     val category by model.category.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
@@ -174,23 +213,48 @@ private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<En
             focusedContainerColor = colors.surfaceContainer, unfocusedContainerColor = colors.surfaceContainer,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
         ))
-    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (listOf(null) + EntryCategory.entries).forEach { value ->
-            FilterChip(category == value, { model.category.value = value },
-                label = { Text(value?.label() ?: "全部") }, shape = CircleShape)
-        }
-    }
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
-        Text("${entries.size} 个条目", style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+        Text("${entries.size} 个条目", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
         Button(onClick = create) {
             VaultIcon(Glyph.PLUS, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("新增")
         }
     }
-    LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(9.dp),
-        contentPadding = PaddingValues(bottom = 20.dp)) {
+    val groups = if (!filtered && entries.any { it.favorite })
+        entries.groupBy { if (it.favorite) "常用" else "其他账号" } else mapOf("" to entries)
+    val bottomSpace = with(LocalDensity.current) { clearance.roundToPx() }
+    LaunchedEffect(revealEntry, entries, filtered) {
+        val id = revealEntry ?: return@LaunchedEffect
+        // Room can deliver the committed row after the editor has already closed.
+        var index = 1 // The first lazy item holds the category filters.
+        for ((section, rows) in groups) {
+            if (section.isNotEmpty()) index++
+            val rowIndex = rows.indexOfFirst { it.id == id }
+            if (rowIndex >= 0) {
+                val layout = listState.layoutInfo
+                val visible = layout.visibleItemsInfo.firstOrNull { it.key == id }
+                if (visible == null || visible.offset < 0 ||
+                    visible.offset + visible.size > layout.viewportEndOffset - bottomSpace) {
+                    listState.scrollToItem(index + rowIndex)
+                }
+                onRevealed()
+                break
+            }
+            index += rows.size
+        }
+    }
+    LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = clearance)) {
+        item(key = "entry-filters") {
+            Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (listOf(null) + EntryCategory.entries).forEach { value ->
+                    FilterChip(category == value, { model.category.value = value },
+                        label = { Text(value?.label() ?: "全部") }, shape = CircleShape)
+                }
+            }
+        }
         if (entries.isEmpty()) item {
             VaultPanel {
                 CategoryBadge(if (filtered) Glyph.SEARCH else Glyph.VAULT)
@@ -198,26 +262,31 @@ private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<En
                 Text(if (filtered) "试试其他关键词或分类。" else "点击「新增」保存第一条记录。", color = colors.onSurfaceVariant)
             }
         }
-        val groups = if (!filtered && entries.any { it.favorite })
-            entries.groupBy { if (it.favorite) "常用" else "其他账号" } else mapOf("" to entries)
         groups.forEach { (group, rows) ->
             if (group.isNotEmpty()) item(key = "section-$group") {
                 Text(group, style = MaterialTheme.typography.titleMedium, color = colors.primary)
             }
             items(rows, key = { it.id }) { entry ->
-            Surface(onClick = { open(entry) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(21.dp),
-                color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .45f))) {
-                Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CategoryBadge(entry.category.glyph())
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(entry.username.ifBlank { entry.category.label() }, style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val scale by animateFloatAsState(if (pressed) .982f else 1f, tween(115), label = "entryPress")
+                val focused = actionsForId == entry.id
+                Surface(modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }, shape = RoundedCornerShape(21.dp),
+                    color = if (focused) colors.primaryContainer else colors.surfaceContainerLow,
+                    border = BorderStroke(1.dp, if (focused) colors.primary else colors.outlineVariant.copy(alpha = .45f))) {
+                    Row(Modifier.clip(RoundedCornerShape(21.dp)).combinedClickable(interactionSource = interaction, hapticFeedbackEnabled = true, onClickLabel = "查看条目",
+                        onLongClickLabel = "条目快捷操作", onLongClick = { actions(entry) }, onClick = { open(entry) })
+                        .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CategoryBadge(entry.category.glyph())
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(entry.username.ifBlank { entry.category.label() }, style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { model.copyEntry(entry.id) }) { VaultIcon(Glyph.COPY, "复制 ${entry.title} 的密码") }
                     }
-                    IconButton(onClick = { model.copyEntry(entry.id) }) { VaultIcon(Glyph.COPY, "复制 ${entry.title} 的密码") }
                 }
-            }
             }
         }
     }
@@ -240,14 +309,14 @@ internal fun VaultPanel(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun GeneratorPanel(model: VaultContentViewModel) {
+private fun GeneratorPanel(model: VaultContentViewModel, clearance: Dp) {
     var options by remember { mutableStateOf(GeneratorOptions()) }
     var password by remember { mutableStateOf(model.generate(options)) }
     var generatedWith by remember { mutableStateOf(options) }
     val valid = options.uppercase || options.lowercase || options.digits || options.symbols
     val stale = generatedWith != options
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = clearance),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(shape = RoundedCornerShape(28.dp), color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
             Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -297,12 +366,12 @@ internal fun StrengthMeter(strength: PasswordStrength) {
 }
 
 @Composable
-private fun SettingsPanel(model: VaultContentViewModel, biometric: (Boolean) -> Unit,
+private fun SettingsPanel(model: VaultContentViewModel, clearance: Dp, biometric: (Boolean) -> Unit,
     export: () -> Unit, import: () -> Unit, verify: () -> Unit, changePin: () -> Unit) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val enabled by model.biometric.enabled.collectAsStateWithLifecycle()
     val available = remember { model.biometric.available() }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = clearance),
         verticalArrangement = Arrangement.spacedBy(15.dp)) {
         VaultPanel {
             Text("外观", style = MaterialTheme.typography.titleLarge)
@@ -373,10 +442,10 @@ private fun SettingsPanel(model: VaultContentViewModel, biometric: (Boolean) -> 
 
 @Composable
 internal fun ToggleRow(label: String, checked: Boolean, changed: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp),
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = changed).heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(checked, changed)
+        Switch(checked, onCheckedChange = null)
     }
 }
 

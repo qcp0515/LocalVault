@@ -12,7 +12,7 @@ import com.localvault.data.settings.ThemeMode
 
 internal fun ThemeAccent.swatch(): Color = Color(when (this) {
     ThemeAccent.GREEN -> 0xFF136A56
-    ThemeAccent.INDIGO -> 0xFF414FBD
+    ThemeAccent.INDIGO -> 0xFF4653B7
     ThemeAccent.VIOLET -> 0xFF7845AB
     ThemeAccent.AMBER -> 0xFF855400
     ThemeAccent.GRAPHITE -> 0xFF4C5664
@@ -26,9 +26,9 @@ fun VaultTheme(mode: ThemeMode, accent: ThemeAccent, content: @Composable () -> 
         ThemeMode.LIGHT -> false
     }
     val tint = accent.swatch()
-    val ink = Color(0xFF171922)
-    val night = Color(0xFF111218)
-    val paper = Color(0xFFFBFAFD)
+    val ink = Color(0xFF191C2A)
+    val night = Color(0xFF12141C)
+    val paper = Color(0xFFF6F6FB)
     val colors = if (dark) darkColorScheme(
         primary = lerp(tint, Color.White, .64f), onPrimary = night,
         primaryContainer = lerp(night, tint, .46f), onPrimaryContainer = lerp(tint, Color.White, .85f),

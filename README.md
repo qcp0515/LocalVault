@@ -4,15 +4,22 @@ Kotlin + Jetpack Compose + Material 3 的离线 Android 密码管理器。最低
 
 ## 下载与安装
 
-适用于 Android 9 及更新版本。[下载 1.3.0 APK](https://github.com/qcp0515/LocalVault/releases/download/v1.3.0/LocalVault-1.3.0-update.apk) · [查看所有版本](https://github.com/qcp0515/LocalVault/releases)
+适用于 Android 9 及更新版本。[下载 1.4.0 APK](https://github.com/qcp0515/LocalVault/releases/download/v1.4.0/LocalVault-1.4.0-update.apk) · [查看所有版本](https://github.com/qcp0515/LocalVault/releases)
 
-1. 在手机上打开下载的 `LocalVault-1.3.0-update.apk`。如果系统询问是否允许当前浏览器或文件管理器安装应用，按页面提示授权。
+1. 在手机上打开下载的 `LocalVault-1.4.0-update.apk`。如果系统询问是否允许当前浏览器或文件管理器安装应用，按页面提示授权。
 2. 第一次安装时选择「安装」，打开应用后设置 PIN。已安装旧版时，先从旧版「设置 → 导出加密备份」保存文件和独立口令，再选择「更新」，保留原应用和已有条目。
 3. 如果 Android 提示签名冲突，先保留原应用及备份，再核对安装包。
 
 直接安装 APK 无需电脑、Android Studio 或 Gradle。
 
-### 版本更新说明
+### 1.4.0 更新说明
+
+- 重新设计解锁页。转盘封面随主题色变化，PIN 和生物识别共用打开密码库的状态提示。
+- 底部导航改为悬浮玻璃标签栏，切换时选中标记滑向目标。Android 13 及以上显示边缘折射，Android 12 使用背景模糊，Android 9–11 使用带高光边缘的半透明底栏。
+- 首页长按条目可复制用户名或密码、收藏、编辑和删除。详情页顶部「更多条目操作」也可编辑和删除，两个删除入口均会显示条目名称并要求确认。
+- 新增成功后自动显示刚保存的条目。与新条目匹配的筛选条件会保留，挡住该条目的条件会清除。
+
+### 1.3.0 更新说明
 
 - 首页新增「常用」分组。收藏的账号置顶显示，支持按标题、用户名或域名搜索。详情页可分别复制用户名和密码。
 - 新增系统自动填充。在原生应用和支持 Android 自动填充的浏览器登录时，可解锁密码库并选择匹配账号。

@@ -45,16 +45,35 @@ internal fun EntryDetail(
     val record = entry
     DisposableEffect(record) { onDispose { record?.close() } }
     Column(Modifier.fillMaxSize()) {
-        EntryPageHeader("条目详情", back)
+        var showMenu by remember { mutableStateOf(false) }
+        EntryPageHeader("条目详情", back) {
+            Box {
+                IconButton(onClick = { showMenu = true }, enabled = record != null) {
+                    VaultIcon(Glyph.MORE, "更多条目操作")
+                }
+                DropdownMenu(showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(text = { Text("编辑条目") }, leadingIcon = { VaultIcon(Glyph.EDIT) },
+                        onClick = { showMenu = false; edit() })
+                    DropdownMenuItem(text = { Text("删除条目", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { VaultIcon(Glyph.TRASH) }, onClick = { showMenu = false; delete() })
+                }
+            }
+        }
         if (record == null) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 VaultPanel {
-                    CategoryBadge(record.category.glyph())
-                    Text(record.title, style = MaterialTheme.typography.headlineMedium)
-                    Text(record.category.label(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CategoryBadge(record.category.glyph())
+                        Column(Modifier.weight(1f)) {
+                            Text(record.title, style = MaterialTheme.typography.titleLarge)
+                            Text(record.category.label(), style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = favorite, enabled = !changing, onClick = {
                             changing = true
@@ -63,11 +82,6 @@ internal fun EntryDetail(
                                 finally { changing = false }
                             }
                         }, label = { Text(if (favorite) "已收藏" else "收藏") })
-                    }
-                    FilledTonalButton(onClick = edit) {
-                        VaultIcon(Glyph.EDIT, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("编辑条目")
                     }
                 }
                 VaultPanel {
@@ -90,7 +104,6 @@ internal fun EntryDetail(
                     Text(linked ?: "尚未关联原生应用")
                     OutlinedButton(onClick = { linking = true }) { Text("关联应用") }
                 }
-                TextButton(onClick = delete) { Text("删除条目", color = MaterialTheme.colorScheme.error) }
             }
         }
     }

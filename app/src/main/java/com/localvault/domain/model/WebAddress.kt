@@ -20,3 +20,7 @@ object WebAddress {
             .lowercase(Locale.ROOT).also { require(it.isNotBlank() && it.length <= 253) }
     }.getOrNull()
 }
+
+internal fun matchesEntrySearch(title: String, username: String, website: String, term: String): Boolean =
+    term.isEmpty() || title.contains(term, ignoreCase = true) || username.contains(term, ignoreCase = true) ||
+        WebAddress.host(website)?.contains(term, ignoreCase = true) == true

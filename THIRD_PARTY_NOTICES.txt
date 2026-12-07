@@ -1,4 +1,9 @@
-Third-party notices for LocalVault 1.3.0
+Third-party notices for LocalVault 1.4.0
+
+AndroidLiquidGlass (Backdrop), Copyright 2025 Kyant, Apache License 2.0.
+The navigation lens adapts the rounded rectangle refraction shader from
+https://github.com/Kyant0/AndroidLiquidGlass at e09a0cb02de6d566c9de0070fcd3329d759ea005.
+The Apache License 2.0 text is included below.
 
 SQLCipher for Android 4.19.1 uses SQLCipher core 4.19.0. Its default
 cryptographic provider, LibTomCrypt, is distributed under the terms

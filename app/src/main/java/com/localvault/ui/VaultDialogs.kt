@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
-internal fun EntryEditor(model: VaultContentViewModel, existingId: String?, active: Boolean, dismiss: () -> Unit) {
+internal fun EntryEditor(model: VaultContentViewModel, existingId: String?, active: Boolean, createdEntry: (String) -> Unit, dismiss: () -> Unit) {
     var id by remember { mutableStateOf(existingId ?: UUID.randomUUID().toString()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -119,7 +119,9 @@ internal fun EntryEditor(model: VaultContentViewModel, existingId: String?, acti
             busy = true
             scope.launch {
                 try {
-                    if (model.save(entry(true), finishDraft = existingId == null)) dismiss()
+                    if (model.save(entry(true), finishDraft = existingId == null)) {
+                        if (existingId == null) createdEntry(id) else dismiss()
+                    }
                 } finally { busy = false }
             }
         }) { Text(if (busy) "保存中…" else "保存") }
@@ -127,11 +129,12 @@ internal fun EntryEditor(model: VaultContentViewModel, existingId: String?, acti
 }
 
 @Composable
-internal fun EntryPageHeader(title: String, back: () -> Unit) {
+internal fun EntryPageHeader(title: String, back: () -> Unit, actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FilledTonalIconButton(onClick = back) { VaultIcon(Glyph.BACK, "返回") }
-        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+        actions()
     }
 }
 

@@ -5,7 +5,7 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import com.localvault.domain.model.WebAddress
+import com.localvault.domain.model.matchesEntrySearch
 
 @Dao
 interface EntryDao {
@@ -17,8 +17,7 @@ interface EntryDao {
         summaries(category).map { rows ->
             val term = title.trim()
             if (term.isEmpty()) rows else rows.filter {
-                it.title.contains(term, true) || it.username.contains(term, true) ||
-                    WebAddress.host(it.website)?.contains(term, true) == true
+                matchesEntrySearch(it.title, it.username, it.website, term)
             }
         }
 

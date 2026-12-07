@@ -19,6 +19,7 @@ import com.localvault.domain.model.VaultEntry
 import com.localvault.domain.repository.VaultRepository
 import com.localvault.domain.security.GeneratorOptions
 import com.localvault.domain.security.PasswordGenerator
+import com.localvault.domain.model.matchesEntrySearch
 import com.localvault.domain.security.VaultState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -126,6 +127,11 @@ class VaultContentViewModel @Inject constructor(
 
     suspend fun save(entry: VaultEntry, finishDraft: Boolean): Boolean = try {
         repository.save(entry, finishDraft)
+        if (finishDraft) {
+            val term = search.value.trim()
+            if (!matchesEntrySearch(entry.title, entry.username, entry.website, term)) search.value = ""
+            if (category.value != entry.category) category.value = null
+        }
         report("已保存。")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
