@@ -41,20 +41,10 @@ fun VaultScreen(
     val verifyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { model.queueImport(it, true) }
     val ui by gate.ui.collectAsStateWithLifecycle()
     val vault by gate.vaultState.collectAsStateWithLifecycle()
-    val notice by model.message.collectAsStateWithLifecycle()
     val bioEnabled by model.biometric.enabled.collectAsStateWithLifecycle()
     val opening by model.biometric.opening.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(notice, foreground) {
-        if (foreground && notice != null) {
-            snackbar.showSnackbar(requireNotNull(notice))
-            model.clearMessage()
-        }
-    }
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
+    Scaffold { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (!foreground) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
@@ -107,6 +97,7 @@ fun VaultScreen(
                 }) {
                     LockPage(ui, opening || ui.busy || unlocked != null, bioEnabled, model.biometric, gate, biometric)
                 }
+                if (!homeReady && !prepare) VaultNoticeHost(model)
             }
         }
     }

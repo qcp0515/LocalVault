@@ -41,6 +41,9 @@ import javax.inject.Inject
 
 class EntryPageData(val generation: Long, val entries: List<EntrySummary>)
 
+// Each event has its own identity, including repeated copies of the same field.
+internal class VaultNotice(val text: String, val success: Boolean = false, val extended: Boolean = !success)
+
 @HiltViewModel
 class VaultContentViewModel @Inject constructor(
     private val repository: VaultRepository,
@@ -56,8 +59,8 @@ class VaultContentViewModel @Inject constructor(
     val search = MutableStateFlow("")
     val category = MutableStateFlow<EntryCategory?>(null)
     val settings = preferences.settings
-    private val mutableMessage = MutableStateFlow<String?>(null)
-    val message = mutableMessage.asStateFlow()
+    private val mutableMessage = MutableStateFlow<VaultNotice?>(null)
+    internal val message = mutableMessage.asStateFlow()
     private val mutableImportUri = MutableStateFlow<Uri?>(null)
     val importUri = mutableImportUri.asStateFlow()
     private var pendingExport: BackupSnapshot? = null // Ciphertext only; safe across the file picker.
@@ -89,6 +92,7 @@ class VaultContentViewModel @Inject constructor(
 
     suspend fun favorite(id: String, value: Boolean): Boolean = try {
         repository.setFavorite(id, value)
+        confirm(if (value) "已收藏" else "已取消收藏")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { report("收藏状态保存失败。"); false }
@@ -99,31 +103,35 @@ class VaultContentViewModel @Inject constructor(
                 if (it is VaultState.Locked) {
                     search.value = ""
                     category.value = null
+                    mutableMessage.value?.takeUnless { it.extended }?.let(::clearMessage)
                 }
             }
         }
     }
 
-    fun report(message: String) { mutableMessage.value = message }
+    fun report(message: String) { mutableMessage.value = VaultNotice(message) }
+    internal fun confirm(message: String, extended: Boolean = false) {
+        mutableMessage.value = VaultNotice(message, success = true, extended = extended)
+    }
     fun gateClosed() = session.state.value !is VaultState.Unlocked
-    fun clearMessage() { mutableMessage.value = null }
+    internal fun clearMessage(notice: VaultNotice) { mutableMessage.compareAndSet(notice, null) }
     suspend fun get(id: String) = repository.get(id)
 
     suspend fun readDraft() = repository.readDraft()
 
     suspend fun keepDraft(entry: VaultEntry): Boolean = try {
         repository.writeDraft(entry)
-        report("草稿已保留")
+        confirm("草稿已保留")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
-    catch (_: Exception) { report("草稿保存失败，请重试。"); false }
+    catch (_: Exception) { false }
     finally { entry.close() }
 
     suspend fun clearDraft(): Boolean = try {
         repository.clearDraft()
         true
     } catch (cancelled: CancellationException) { throw cancelled }
-    catch (_: Exception) { report("草稿清除失败，请重试。"); false }
+    catch (_: Exception) { false }
 
     suspend fun save(entry: VaultEntry, finishDraft: Boolean): Boolean = try {
         repository.save(entry, finishDraft)
@@ -132,14 +140,14 @@ class VaultContentViewModel @Inject constructor(
             if (!matchesEntrySearch(entry.title, entry.username, entry.website, term)) search.value = ""
             if (category.value != entry.category) category.value = null
         }
-        report("已保存。")
+        confirm("已保存")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { report("保存失败，请确认已解锁且字段长度符合限制。"); false }
     finally { entry.close() }
 
     fun delete(id: String) = viewModelScope.launch {
-        try { repository.delete(id); report("已删除。") }
+        try { repository.delete(id); confirm("已删除") }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { report("删除失败，请重新解锁后重试。") }
     }
@@ -161,7 +169,7 @@ class VaultContentViewModel @Inject constructor(
         if (session.state.value !is VaultState.Unlocked) return
         try {
             clipboard.copy(password)
-            report("已复制；30 秒后尝试清除。")
+            confirm("已复制")
         } catch (_: SecurityException) {
             report("系统暂不允许访问剪贴板，请返回应用后重试。")
         }
@@ -182,24 +190,24 @@ class VaultContentViewModel @Inject constructor(
         catch (_: Exception) { report("锁定设置保存失败，仍使用之前的设置。") }
     }
     fun disableBiometric() = viewModelScope.launch {
-        try { biometric.disable(); report("已关闭生物识别。") }
+        try { biometric.disable(); confirm("已关闭生物识别") }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { report("关闭生物识别失败，请重试。") }
     }
 
     suspend fun changePin(old: CharArray, new: CharArray): Boolean = try {
         session.changePin(old, new)
-        report("PIN 已修改。")
+        confirm("PIN 已修改")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
-    catch (_: Exception) { report("修改失败，请检查原 PIN、新 PIN 规则或稍后重试。"); false }
+    catch (_: Exception) { false }
     finally { old.fill('\u0000'); new.fill('\u0000') }
 
     suspend fun prepareExport(passphrase: CharArray): Boolean = try {
         pendingExport = backup.snapshot(passphrase)
         true
     } catch (cancelled: CancellationException) { throw cancelled }
-    catch (_: Exception) { report("备份失败：请检查口令长度、条目数量和大小，或重新解锁。"); false }
+    catch (_: Exception) { false }
     finally { passphrase.fill('\u0000') }
 
     fun writeExport(uri: Uri?) {
@@ -216,7 +224,7 @@ class VaultContentViewModel @Inject constructor(
                     requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes.bytes) }
                 }
                 preferences.recordBackup(bytes.revision)
-                report("加密备份已保存。请妥善保存独立备份口令。")
+                confirm("加密备份已保存。请妥善保管独立备份口令。", extended = true)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { report("文件写入失败，目标文件可能不完整，请重新导出。") }
         }
@@ -242,11 +250,11 @@ class VaultContentViewModel @Inject constructor(
             }
             val count = if (verify) backup.verify(bytes, passphrase) else backup.import(bytes, passphrase, overwrite)
             mutableImportUri.value = null
-            report(if (verify) "备份校验通过，共 $count 条记录。当前密码库未改动。" else "已导入 $count 条记录。")
+            val result = if (verify) "备份校验通过，共 $count 条记录。当前密码库未改动。" else "已导入 $count 条记录"
+            confirm(result, extended = true)
             true
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
-            report("读取备份失败：口令错误、文件损坏、格式不支持或密码库已锁定。")
             false
         } finally { passphrase.fill('\u0000') }
     }

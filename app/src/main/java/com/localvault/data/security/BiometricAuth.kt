@@ -43,7 +43,9 @@ class BiometricAuth @Inject constructor(
         BiometricManager.Authenticators.BIOMETRIC_STRONG,
     ) == BiometricManager.BIOMETRIC_SUCCESS
 
-    fun authenticate(activity: FragmentActivity, enroll: Boolean, message: (String) -> Unit) {
+    fun authenticate(
+        activity: FragmentActivity, enroll: Boolean, onEnrolled: () -> Unit = {}, message: (String) -> Unit,
+    ) {
         if (!available()) {
             message("设备未配置可用于加密的强生物识别，请使用 PIN。")
             return
@@ -78,7 +80,7 @@ class BiometricAuth @Inject constructor(
                                             write(encrypted)
                                         }
                                         mutableEnabled.value = true
-                                        message("已启用生物识别解锁。")
+                                        onEnrolled()
                                     } else {
                                         withContext(Dispatchers.IO) {
                                             cipher.updateAAD(AAD)

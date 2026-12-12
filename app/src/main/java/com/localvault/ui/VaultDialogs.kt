@@ -14,6 +14,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.localvault.domain.model.EntryCategory
 import com.localvault.domain.model.VaultEntry
 import com.localvault.domain.security.GeneratorOptions
@@ -39,6 +42,7 @@ internal fun EntryEditor(model: VaultContentViewModel, existingId: String?, acti
     val scope = rememberCoroutineScope()
     var prompt by remember { mutableStateOf(false) }
     var hadDraft by remember { mutableStateOf(false) }
+    var draftError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(existingId) {
         try {
             val record = if (existingId == null) model.readDraft() else requireNotNull(model.get(existingId))
@@ -63,7 +67,13 @@ internal fun EntryEditor(model: VaultContentViewModel, existingId: String?, acti
         scope.launch {
             try {
                 val done = if (keep) model.keepDraft(entry(false)) else model.clearDraft()
-                if (done) { prompt = false; dismiss() }
+                if (done) {
+                    prompt = false
+                    dismiss()
+                } else {
+                    draftError = if (keep) "草稿保存失败，请重试。" else "草稿清除失败，请重试。"
+                    prompt = true
+                }
             } finally { busy = false }
         }
     }
@@ -77,16 +87,17 @@ internal fun EntryEditor(model: VaultContentViewModel, existingId: String?, acti
     }
 
     BackHandler(active) { requestBack() }
-    if (prompt && active) AlertDialog(onDismissRequest = { if (!busy) prompt = false },
-        title = { Text("保留这份草稿？") },
-        text = { Text("下次点「新增」时可以继续填写。草稿仅保存在此设备上。") },
-        confirmButton = { TextButton(onClick = { leave(true) }, enabled = !busy) { Text("保留草稿") } },
-        dismissButton = {
-            Row {
-                TextButton(onClick = { leave(false) }, enabled = !busy) { Text("放弃草稿") }
-                TextButton(onClick = { prompt = false }, enabled = !busy) { Text("继续编辑") }
-            }
-        })
+    fun resumeEditing() { prompt = false; draftError = null }
+    if (prompt && active) VaultDialog(
+        title = "保留这份草稿？",
+        glyph = Glyph.EDIT,
+        description = "草稿仅保存在本机，下次点「新增」可继续填写。",
+        dismiss = ::resumeEditing,
+        busy = busy,
+        extra = DialogAction("放弃草稿", destructive = true) { leave(false) },
+        secondary = DialogAction("继续编辑", onClick = ::resumeEditing),
+        confirm = DialogAction("保留草稿") { leave(true) },
+    ) { draftError?.let { DialogError(it) } }
     Column(Modifier.fillMaxSize().imePadding()) {
         EntryPageHeader(if (existingId == null) "新增条目" else "编辑条目", ::requestBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
@@ -151,34 +162,40 @@ internal fun BackupDialog(importing: Boolean, verify: Boolean = false, onDismiss
     var repeat by remember { mutableStateOf("") }
     var overwrite by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (verify) "校验加密备份" else if (importing) "恢复加密备份" else "设置备份口令") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("使用 12–64 字符的独立长口令；它与应用 PIN 无关。")
-                PasswordInput("备份口令", passphrase, !busy) { passphrase = it; error = false }
-                if (!importing) PasswordInput("再次输入", repeat, !busy) { repeat = it; error = false }
-                if (verify) Text("只检查文件和条目数量，不写入密码库。")
-                if (importing && !verify) ToggleRow("覆盖同 ID 条目（默认跳过）", overwrite) { overwrite = it }
-                if (error) Text("口令不匹配，或操作失败。请查看提示后重试。", color = MaterialTheme.colorScheme.error)
+    VaultDialog(
+        title = if (verify) "校验加密备份" else if (importing) "恢复加密备份" else "设置备份口令",
+        glyph = if (verify) Glyph.CHECK else Glyph.VAULT,
+        description = if (verify) "只校验文件和条目数量，不写入密码库。"
+            else if (importing) "请输入导出时设置的备份口令。"
+            else "使用 12–64 个字符的独立口令，与应用 PIN 分开。",
+        dismiss = onDismiss,
+        busy = busy,
+        confirm = DialogAction(
+            label = if (busy) "处理中…" else if (verify) "校验" else if (importing) "导入" else "选择保存位置",
+            enabled = passphrase.length in 12..64,
+        ) {
+            if (!importing && passphrase != repeat) error = "两次输入的备份口令不一致。"
+            else {
+                val owned = passphrase.toCharArray()
+                passphrase = ""; repeat = ""; busy = true
+                scope.launch {
+                    try {
+                        if (action(owned, overwrite)) onDismiss()
+                        else error = if (importing) "读取失败，请检查口令、备份文件和密码库解锁状态。"
+                            else "备份失败，请检查条目数量和大小，或重新解锁后重试。"
+                    }
+                    finally { owned.fill('\u0000'); busy = false }
+                }
             }
         },
-        confirmButton = {
-            TextButton(enabled = !busy && passphrase.length in 12..64, onClick = {
-                if (!importing && passphrase != repeat) error = true
-                else {
-                    val owned = passphrase.toCharArray()
-                    passphrase = ""; repeat = ""; busy = true
-                    scope.launch {
-                        try { if (action(owned, overwrite)) onDismiss() else error = true }
-                        finally { owned.fill('\u0000'); busy = false }
-                    }
-                }
-            }) { Text(if (busy) "处理中…" else if (verify) "校验" else if (importing) "导入" else "选择保存位置") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } })
+    ) {
+        PasswordInput("备份口令", passphrase, !busy) { passphrase = it; error = null }
+        if (!importing) PasswordInput("再次输入", repeat, !busy) { repeat = it; error = null }
+        if (importing && !verify) ToggleRow("覆盖同 ID 条目（默认跳过）", overwrite) { if (!busy) overwrite = it }
+        error?.let { DialogError(it) }
+    }
 }
 
 @Composable
@@ -187,37 +204,48 @@ internal fun ChangePinDialog(model: VaultContentViewModel, dismiss: () -> Unit) 
     var new by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = { if (!busy) dismiss() }, title = { Text("修改 PIN") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                PasswordInput("原 PIN", old, !busy, true) { old = it }
-                PasswordInput("新 PIN（至少 6 位）", new, !busy, true) { new = it }
-                PasswordInput("再次输入新 PIN", repeat, !busy, true) { repeat = it }
-                if (error) Text("两次新 PIN 不一致。", color = MaterialTheme.colorScheme.error)
+    VaultDialog(
+        title = "修改 PIN",
+        glyph = Glyph.LOCK,
+        dismiss = dismiss,
+        busy = busy,
+        confirm = DialogAction(
+            label = if (busy) "处理中…" else "修改",
+            enabled = old.length >= PinPolicy.MIN_LENGTH && new.length >= PinPolicy.MIN_LENGTH,
+        ) {
+            if (new != repeat) error = "两次新 PIN 不一致。" else {
+                val oldChars = old.toCharArray(); val newChars = new.toCharArray()
+                old = ""; new = ""; repeat = ""; busy = true
+                scope.launch {
+                    try {
+                        if (model.changePin(oldChars, newChars)) dismiss()
+                        else error = "修改失败，请检查原 PIN，并避免将新 PIN 设为重复或连续数字。"
+                    }
+                    finally { oldChars.fill('\u0000'); newChars.fill('\u0000'); busy = false }
+                }
             }
         },
-        confirmButton = {
-            TextButton(enabled = !busy && old.length >= PinPolicy.MIN_LENGTH && new.length >= PinPolicy.MIN_LENGTH, onClick = {
-                if (new != repeat) error = true else {
-                    val oldChars = old.toCharArray(); val newChars = new.toCharArray()
-                    old = ""; new = ""; repeat = ""; busy = true
-                    scope.launch {
-                        try { if (model.changePin(oldChars, newChars)) dismiss() }
-                        finally { oldChars.fill('\u0000'); newChars.fill('\u0000'); busy = false }
-                    }
-                }
-            }) { Text(if (busy) "处理中…" else "修改") }
-        },
-        dismissButton = { TextButton(onClick = dismiss, enabled = !busy) { Text("取消") } })
+    ) {
+        PasswordInput("原 PIN", old, !busy, true) { old = it; error = null }
+        PasswordInput("新 PIN（至少 6 位）", new, !busy, true) { new = it; error = null }
+        PasswordInput("再次输入新 PIN", repeat, !busy, true) { repeat = it; error = null }
+        error?.let { DialogError(it) }
+    }
+}
+
+@Composable
+internal fun DialogError(message: String) {
+    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
 private fun PasswordInput(label: String, value: String, enabled: Boolean, numeric: Boolean = false, change: (String) -> Unit) {
     OutlinedTextField(value, {
         if (it.length <= 64 && (!numeric || it.all { char -> char in '0'..'9' })) change(it)
-    }, label = { Text(label) }, singleLine = true, enabled = enabled,
+    }, label = { Text(label) }, singleLine = true, enabled = enabled, shape = MaterialTheme.shapes.small,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.NumberPassword else KeyboardType.Password),
         modifier = Modifier.fillMaxWidth())

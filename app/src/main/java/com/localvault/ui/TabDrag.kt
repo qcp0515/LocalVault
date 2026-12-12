@@ -17,7 +17,7 @@ internal fun Modifier.tabDrag(
     insetPx: Float,
     direction: LayoutDirection,
     onPress: (Boolean) -> Unit,
-    onPreview: (Float?) -> Unit,
+    onPreview: (TabPreview?) -> Unit,
     onSelect: (Int) -> Unit,
 ): Modifier = pointerInput(count, insetPx, direction) {
     awaitEachGesture {
@@ -29,6 +29,7 @@ internal fun Modifier.tabDrag(
         }
         val start = logical(down.position.x)
         val anchor = start.roundToInt().coerceIn(0, count - 1)
+        val motion = TabMotion(anchor.toFloat(), down.uptimeMillis)
         var dragging = false
         onPress(true)
         try {
@@ -45,7 +46,7 @@ internal fun Modifier.tabDrag(
                     val target = (anchor + logical(pointer.position.x) - start).coerceIn(0f, count - 1f)
                     val released = pointer.changedToUp()
                     pointer.consume()
-                    onPreview(target)
+                    onPreview(motion.sample(target, pointer.uptimeMillis))
                     if (released && pointer.position.y in 0f..size.height.toFloat()) onSelect(target.roundToInt())
                 }
                 if (!pointer.pressed) break

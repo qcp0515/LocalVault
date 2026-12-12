@@ -87,6 +87,7 @@ internal const val MovingCapsuleShader = """
 uniform shader scene;
 uniform float2 extent;
 uniform float rimWidth;
+uniform float strength;
 
 half4 main(float2 xy) {
     float2 halfSize = extent * 0.5;
@@ -99,8 +100,9 @@ half4 main(float2 xy) {
     float centre = smoothstep(0.0, rimWidth * 1.6, depth);
     float band = clamp(depth / rimWidth, 0.0, 1.0);
     float2 normal = outward / max(len, 0.001);
-    float2 sampleAt = xy - p * (0.16 * centre)
+    float2 displacement = -p * (0.125 * centre)
         + normal * (rimWidth * 0.46 * sin(3.14159 * band));
+    float2 sampleAt = xy + strength * displacement;
     return scene.eval(clamp(sampleAt, float2(0.5), extent - float2(0.5)));
 }
 """

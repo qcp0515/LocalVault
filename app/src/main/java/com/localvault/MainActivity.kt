@@ -49,7 +49,10 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 VaultScreen(viewModel, contentModel, foreground) { enroll ->
-                    contentModel.biometric.authenticate(this, enroll, contentModel::report)
+                    contentModel.biometric.authenticate(this, enroll,
+                        onEnrolled = { contentModel.confirm("已启用生物识别") },
+                        message = contentModel::report,
+                    )
                 }
             }
         }

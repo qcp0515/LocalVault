@@ -52,5 +52,5 @@ fun VaultTheme(mode: ThemeMode, accent: ThemeAccent, content: @Composable () -> 
         onSurfaceVariant = Color(0xFF555564), outline = Color(0xFF777886),
         outlineVariant = Color(0xFFDADAE5),
     )
-    MaterialTheme(colorScheme = colors, content = content)
+    MaterialTheme(colorScheme = colors, shapes = vaultShapes, content = content)
 }

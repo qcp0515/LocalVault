@@ -111,6 +111,7 @@ internal fun EntryDetail(
         var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
         var query by remember { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
+        var linkError by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             try { apps = model.fillAccounts.installed() }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -118,26 +119,47 @@ internal fun EntryDetail(
         }
         fun bind(pkg: String?) {
             saving = true
+            linkError = false
             scope.launch {
-                try { model.fillAccounts.bind(id, pkg); linked = pkg; linking = false }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { model.report("关联失败，请重试。") }
+                try {
+                    model.fillAccounts.bind(id, pkg)
+                    linked = pkg
+                    linking = false
+                    model.confirm(if (pkg == null) "已取消关联" else "已关联应用")
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { linkError = true }
                 finally { saving = false }
             }
         }
-        AlertDialog(onDismissRequest = { if (!saving) linking = false }, title = { Text("选择接收此账号的应用") },
-            text = { Column {
-                OutlinedTextField(query, { query = it }, label = { Text("搜索应用或包名") }, singleLine = true)
-                if (apps == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                LazyColumn(Modifier.heightIn(max = 350.dp)) {
-                    items(apps.orEmpty().filter { it.label.contains(query, true) || it.pkg.contains(query, true) }, key = { it.pkg }) { app ->
-                        TextButton(onClick = { bind(app.pkg) }, enabled = !saving) { Column(Modifier.fillMaxWidth()) {
-                            Text(app.label); Text(app.pkg, style = MaterialTheme.typography.bodySmall)
-                        } }
+        VaultDialog(
+            title = "选择接收此账号的应用",
+            glyph = Glyph.PHONE,
+            dismiss = { linking = false },
+            busy = saving,
+            confirm = DialogAction("关闭") { linking = false },
+            secondary = linked?.let { DialogAction("取消关联") { bind(null) } },
+        ) {
+            OutlinedTextField(query, { query = it }, label = { Text("搜索应用或包名") },
+                singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small)
+            if (linkError) DialogError("关联失败，请重试。")
+            val results = apps?.filter { it.label.contains(query, true) || it.pkg.contains(query, true) }
+            when {
+                results == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                results.isEmpty() -> Text("没有匹配的应用", style = MaterialTheme.typography.bodyMedium)
+                else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(results, key = { it.pkg }) { app ->
+                        TextButton(onClick = { bind(app.pkg) }, enabled = !saving,
+                            shape = MaterialTheme.shapes.small, contentPadding = PaddingValues(8.dp)) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(app.label, color = MaterialTheme.colorScheme.onSurface)
+                                Text(app.pkg, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
-            } }, confirmButton = { TextButton(onClick = { linking = false }, enabled = !saving) { Text("关闭") } },
-            dismissButton = { if (linked != null) TextButton(onClick = { bind(null) }, enabled = !saving) { Text("取消关联") } })
+            }
+        }
     }
 }
 

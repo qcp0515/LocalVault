@@ -2,7 +2,12 @@ package com.localvault.ui
 
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.lerp
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.scale
@@ -23,11 +28,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,25 +52,52 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 private val destinations = listOf("密码库" to Glyph.VAULT, "生成器" to Glyph.SPARK, "设置" to Glyph.SETTINGS)
+internal val dockSideMargin = 20.dp
+internal val dockBottomMargin = 14.dp
+private val inset = 6.dp
 
 @Composable
 internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: GraphicsLayer,
     sourceOrigin: () -> Offset, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
-    val inset = 6.dp
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val selectCurrent by rememberUpdatedState(select)
     var held by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<Float?>(null) }
-    val target = preview ?: tab.toFloat()
-    val position by animateFloatAsState(target, spring(
-        dampingRatio = if (preview == null) .74f else 1f,
-        stiffness = if (preview == null) 430f else 2400f), label = "lensPosition")
-    val active = held || abs(position - target) > .018f
-    val lift by animateFloatAsState(if (active) 1f else 0f,
-        tween(if (active) 85 else 190), label = "lensLift")
+    var preview by remember { mutableStateOf<TabPreview?>(null) }
+    var confirmation by remember { mutableIntStateOf(0) }
+    val confirm: (Int) -> Unit = { index ->
+        confirmation++
+        selectCurrent(index)
+    }
+    val target = preview?.position ?: tab.toFloat()
+    val position by animateFloatAsState(target,
+        if (preview == null) lensSnap else spring(1f, 6500f, .002f), label = "lensPosition")
+    val lift = remember { Animatable(0f) }
+    val icon = remember { Animatable(1f) }
+    var played by remember { mutableIntStateOf(0) }
+    LaunchedEffect(held, confirmation) {
+        val confirmed = !held && played != confirmation
+        if (held) icon.snapTo(1f)
+        if (confirmed) {
+            // A drag back to the same tab also counts as a single confirmation.
+            played = confirmation
+            launch {
+                icon.snapTo(0f)
+                icon.animateTo(1f, tween(480, easing = LinearEasing))
+            }
+        }
+        if ((held || confirmed) && lift.value < 1f) {
+            // A short tap completes the rise already started on DOWN. Continue at
+            // speed if the finger came up midway, without another slow start.
+            val remaining = 1f - lift.value.coerceAtLeast(0f)
+            val ease = if (remaining > .94f) CubicBezierEasing(.34f, .04f, .50f, 1f)
+                else CubicBezierEasing(.34f, .46f, .61f, 1f)
+            lift.animateTo(1f, tween((lensRiseMillis * remaining).roundToInt(), easing = ease))
+        }
+        if (!held) lift.animateTo(0f, lensRelease, initialVelocity = 0f)
+    }
     val plate = rememberGraphicsLayer()
     var plateOrigin by remember { mutableStateOf(Offset.Zero) }
     val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .46f else .95f),
@@ -71,7 +105,7 @@ internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: Graphics
 
     BoxWithConstraints(modifier
         .tabDrag(destinations.size, with(density) { inset.toPx() }, direction,
-            onPress = { held = it }, onPreview = { preview = it }, onSelect = { selectCurrent(it) })) {
+            onPress = { held = it }, onPreview = { preview = it }, onSelect = { confirm(it) })) {
         val cell = (maxWidth - inset * 2) / destinations.size
         // Record just the plate and the real icon/label row. The lens is a sibling,
         // so sampling this layer cannot feed its own pixels back into the next frame.
@@ -86,13 +120,18 @@ internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: Graphics
             Row(Modifier.fillMaxWidth().selectableGroup().padding(inset)) {
                 destinations.forEachIndexed { index, (label, glyph) ->
                     val selected = index == tab
-                    val ink = if (selected) colors.primary else colors.onSurface
-                    Column(Modifier.weight(1f).clip(CircleShape)
-                        .selectable(selected, role = Role.Tab, onClick = { selectCurrent(index) })
+                    val proximity = (1f - abs(index - position)).coerceIn(0f, 1f)
+                    val ink = lerp(colors.onSurface, colors.primary, proximity)
+                    var focused by remember { mutableStateOf(false) }
+                    val focusRing = if (focused) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier
+                    // The lens supplies press feedback. A separate ripple would stay behind during a drag.
+                    Column(Modifier.weight(1f).then(focusRing).onFocusChanged { focused = it.isFocused }
+                        .selectable(selected, role = Role.Tab, interactionSource = null, indication = null,
+                            onClick = { confirm(index) })
                         .heightIn(min = 52.dp).padding(vertical = 4.dp), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         CompositionLocalProvider(LocalContentColor provides ink) {
-                            VaultIcon(glyph, modifier = Modifier.size(20.dp))
+                            TabGlyph(glyph) { if (selected && !held) icon.value else 1f }
                             Text(label, style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                         }
@@ -104,7 +143,10 @@ internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: Graphics
             val physicalPosition = if (direction == LayoutDirection.Ltr) position else destinations.lastIndex - position
             val left = with(density) { inset.roundToPx() + (cell.toPx() * physicalPosition).roundToInt() }
             val top = with(density) { inset.roundToPx() }
-            MovingLens(plate, backdrop, { sourceOrigin() - plateOrigin }, left, top, lift, position - target, Modifier
+            // Let a fast swipe stretch past the plate while keeping both tips on screen.
+            val edgeDistance = minOf(position, destinations.lastIndex - position)
+            val maxScale = 1f + 2f * (edgeDistance + (dockSideMargin + inset - 1.dp) / cell)
+            MovingLens(plate, backdrop, { sourceOrigin() - plateOrigin }, left, top, { lift.value }, preview, maxScale, Modifier
                 .offset { IntOffset((cell.toPx() * position).roundToInt(), 0) }
                 .width(cell).fillMaxHeight())
         }
@@ -113,34 +155,41 @@ internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: Graphics
 
 @Composable
 private fun MovingLens(plate: GraphicsLayer, page: GraphicsLayer, pageOffset: () -> Offset,
-    left: Int, top: Int, lift: Float, lag: Float, modifier: Modifier) {
+    left: Int, top: Int, elevation: () -> Float, preview: TabPreview?, maxScale: Float, modifier: Modifier) {
     var bounds by remember { mutableStateOf(IntSize.Zero) }
-    val density = LocalDensity.current.density
-    val effect = remember(bounds, density) {
-        if (Build.VERSION.SDK_INT >= 33 && bounds != IntSize.Zero) movingLensEffect(bounds, density) else null
+    val density = LocalDensity.current
+    val lens = remember(bounds, density) {
+        if (Build.VERSION.SDK_INT >= 33 && bounds != IntSize.Zero) movingLensFilter(bounds, density.density) else null
     }
+    val plateScale = 1f + 2f * top / bounds.height.coerceAtLeast(1)
+    val frame = animatedLensFrame(elevation(), preview, plateScale)
+    val width = minOf(frame.width, maxScale.coerceAtLeast(1f))
+    val lift = frame.refraction
+    val bottomRoom = with(density) { (dockBottomMargin + inset - 1.dp).toPx() }
+    val shiftY = minOf(0f, bottomRoom - bounds.height * (frame.height - 1f) / 2f)
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
     val highlight = Brush.linearGradient(listOf(Color.White.copy(alpha = .55f + .40f * lift),
         colors.primary.copy(alpha = .30f), Color.White.copy(alpha = .32f + .35f * lift)))
-    val stretchX = 1f + lift * .27f + abs(lag).coerceAtMost(1f) * .065f
-    val stretchY = 1f + lift * .50f
-    val surface = colors.surface
     Box(modifier.onSizeChanged { bounds = it }.graphicsLayer {
-        scaleX = stretchX
-        scaleY = stretchY
+        scaleX = width
+        scaleY = frame.height
+        translationY = shiftY
     }.clip(CircleShape)) {
-        Spacer(Modifier.matchParentSize().graphicsLayer { renderEffect = effect; clip = true }.drawBehind {
-            drawRect(surface)
-            // Map both source layers into the physically expanded footprint before refraction.
-            // The plate has transparent corners. Beyond it the lens sees the live page itself.
-            val zoom = if (effect == null) 1.02f + lift * .075f else 1f
-            scale(zoom / stretchX, zoom / stretchY, pivot = center) {
-                val offset = pageOffset()
-                translate(offset.x - left, offset.y - top) { drawLayer(page) }
-                translate(-left.toFloat(), -top.toFloat()) { drawLayer(plate) }
-            }
-        })
+        // At rest paint only the tint and rim over the original row, on every Android version.
+        if (lift > 0f) {
+            val effect = remember(lens, lift) { lens?.invoke(lift) }
+            Spacer(Modifier.matchParentSize().graphicsLayer { renderEffect = effect; clip = true }.drawBehind {
+                drawRect(colors.surface)
+                // Undo the shell's non-uniform scale and shift before sampling both live layers.
+                val zoom = if (effect == null) 1f + lift * .095f else 1f
+                scale(zoom / width, zoom / frame.height, pivot = center) {
+                    val offset = pageOffset()
+                    translate(offset.x - left, offset.y - top - shiftY) { drawLayer(page) }
+                    translate(-left.toFloat(), -top - shiftY) { drawLayer(plate) }
+                }
+            })
+        }
         Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
             Color.White.copy(alpha = (if (dark) .10f else .20f) + .06f * lift),
             colors.primary.copy(alpha = .10f), colors.primary.copy(alpha = .18f))))
@@ -191,10 +240,13 @@ private fun lensEffect(size: IntSize, density: Float): androidx.compose.ui.graph
 }
 
 @RequiresApi(33)
-private fun movingLensEffect(size: IntSize, density: Float): androidx.compose.ui.graphics.RenderEffect {
+private fun movingLensFilter(size: IntSize, density: Float): (Float) -> RenderEffect {
     val shader = android.graphics.RuntimeShader(MovingCapsuleShader).apply {
         setFloatUniform("extent", size.width.toFloat(), size.height.toFloat())
         setFloatUniform("rimWidth", 8f * density)
     }
-    return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "scene").asComposeRenderEffect()
+    return { strength ->
+        shader.setFloatUniform("strength", strength)
+        android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "scene").asComposeRenderEffect()
+    }
 }

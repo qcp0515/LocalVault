@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -61,7 +60,6 @@ import com.localvault.domain.security.GeneratorOptions
 import com.localvault.domain.security.PasswordStrength
 import com.localvault.domain.security.StrengthEvaluator
 import com.localvault.ui.theme.swatch
-import kotlin.math.roundToInt
 
 internal fun EntryCategory.label() = when (this) {
     EntryCategory.WEBSITE -> "网站"
@@ -162,10 +160,11 @@ fun VaultHome(
         }
         if (backdrop != null) {
             VaultNavigation(tab, selectTab, backdrop, { sourceOrigin },
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 10.dp)
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = dockSideMargin, vertical = dockBottomMargin)
                     .widthIn(max = 388.dp).fillMaxWidth()
                     .onSizeChanged { dockHeight = with(density) { it.height.toDp() } })
         }
+        VaultNoticeHost(model, if (child is Page.Editor) 78.dp else clearance)
     }
     entries.firstOrNull { it.id == actionsForId }?.let { entry ->
         EntryActions(entry, dismiss = { actionsForId = null },
@@ -174,12 +173,17 @@ fun VaultHome(
             edit = { child = Page.Editor(entry) }, delete = { deleting = entry })
     }
     deleting?.let { entry ->
-        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除条目？") },
-            text = { Text("将删除「${entry.title}」。此操作不能撤销。") },
-            confirmButton = { TextButton(onClick = {
-                model.delete(entry.id); deleting = null; child = null
-            }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } })
+        VaultDialog(
+            title = "删除「${entry.title}」？",
+            glyph = Glyph.TRASH,
+            description = "删除后无法恢复。",
+            dismiss = { deleting = null },
+            confirm = DialogAction("删除", destructive = true) {
+                model.delete(entry.id)
+                deleting = null
+                child = null
+            },
+        )
     }
     if (showExport) BackupDialog(false, onDismiss = { showExport = false }) { pass, _ ->
         if (model.prepareExport(pass)) { showExport = false; export(); true } else false
@@ -209,7 +213,7 @@ private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<En
         placeholder = { Text("搜索标题、用户名或域名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         leadingIcon = { VaultIcon(Glyph.SEARCH) },
         trailingIcon = { if (query.isNotEmpty()) IconButton({ model.search.value = "" }) { VaultIcon(Glyph.CLOSE, "清空搜索") } },
-        shape = RoundedCornerShape(22.dp), colors = TextFieldDefaults.colors(
+        shape = MaterialTheme.shapes.medium, colors = TextFieldDefaults.colors(
             focusedContainerColor = colors.surfaceContainer, unfocusedContainerColor = colors.surfaceContainer,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
         ))
@@ -271,10 +275,10 @@ private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<En
                 val pressed by interaction.collectIsPressedAsState()
                 val scale by animateFloatAsState(if (pressed) .982f else 1f, tween(115), label = "entryPress")
                 val focused = actionsForId == entry.id
-                Surface(modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }, shape = RoundedCornerShape(21.dp),
+                Surface(modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }, shape = MaterialTheme.shapes.medium,
                     color = if (focused) colors.primaryContainer else colors.surfaceContainerLow,
                     border = BorderStroke(1.dp, if (focused) colors.primary else colors.outlineVariant.copy(alpha = .45f))) {
-                    Row(Modifier.clip(RoundedCornerShape(21.dp)).combinedClickable(interactionSource = interaction, hapticFeedbackEnabled = true, onClickLabel = "查看条目",
+                    Row(Modifier.clip(MaterialTheme.shapes.medium).combinedClickable(interactionSource = interaction, hapticFeedbackEnabled = true, onClickLabel = "查看条目",
                         onLongClickLabel = "条目快捷操作", onLongClick = { actions(entry) }, onClick = { open(entry) })
                         .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 5.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -294,7 +298,7 @@ private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<En
 
 @Composable
 internal fun CategoryBadge(glyph: Glyph) {
-    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.primaryContainer,
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
         Box(Modifier.size(45.dp), contentAlignment = Alignment.Center) { VaultIcon(glyph, modifier = Modifier.size(22.dp)) }
     }
@@ -302,7 +306,7 @@ internal fun CategoryBadge(glyph: Glyph) {
 
 @Composable
 internal fun VaultPanel(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
@@ -318,7 +322,7 @@ private fun GeneratorPanel(model: VaultContentViewModel, clearance: Dp) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = clearance),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
             Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VaultIcon(Glyph.SPARK, modifier = Modifier.size(19.dp))
@@ -334,9 +338,7 @@ private fun GeneratorPanel(model: VaultContentViewModel, clearance: Dp) {
             }
         }
         VaultPanel {
-            Text("长度 · ${options.length} 位", style = MaterialTheme.typography.titleMedium)
-            Slider(options.length.toFloat(), { options = options.copy(length = it.roundToInt()) },
-                valueRange = 8f..64f, steps = 55)
+            PasswordLengthSlider(options.length) { options = options.copy(length = it) }
             ToggleRow("大写字母 A–Z", options.uppercase) { options = options.copy(uppercase = it) }
             ToggleRow("小写字母 a–z", options.lowercase) { options = options.copy(lowercase = it) }
             ToggleRow("数字 0–9", options.digits) { options = options.copy(digits = it) }

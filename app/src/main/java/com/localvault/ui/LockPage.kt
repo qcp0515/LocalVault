@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -57,7 +56,7 @@ private fun VaultCover(title: String, compact: Boolean) {
     val dark = colors.surface.luminance() < .5f
     val base = lerp(colors.primary, Color(0xFF13172E), if (dark) .62f else .52f)
     val edge = lerp(base, colors.primary, if (dark) .24f else .56f)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)
         .background(Brush.linearGradient(listOf(base, edge)))) {
         Canvas(Modifier.matchParentSize()) {
             // The engraved dial sits beyond the right edge of the cover.
@@ -122,7 +121,7 @@ private fun PinForm(ui: GateUiState, busy: Boolean, biometricAvailable: Boolean,
             OutlinedTextField(value, {
                 if (it.length <= 64 && it.all { c -> c in '0'..'9' }) { change(it); mismatch = false }
             }, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
-                enabled = enabled, isError = invalid, shape = RoundedCornerShape(16.dp),
+                enabled = enabled, isError = invalid, shape = MaterialTheme.shapes.small,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword,
                     imeAction = if (last) ImeAction.Done else ImeAction.Next),
@@ -133,7 +132,7 @@ private fun PinForm(ui: GateUiState, busy: Boolean, biometricAvailable: Boolean,
         if (error != null) Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         Button(submit, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-            shape = RoundedCornerShape(16.dp)) {
+            shape = MaterialTheme.shapes.small) {
             if (busy) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
@@ -148,7 +147,7 @@ private fun PinForm(ui: GateUiState, busy: Boolean, biometricAvailable: Boolean,
             if (!busy) { Spacer(Modifier.width(8.dp)); VaultIcon(Glyph.ARROW, modifier = Modifier.size(18.dp)) }
         }
         if (!ui.needsSetup && biometricAvailable) OutlinedButton(biometric, enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp)) {
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = MaterialTheme.shapes.small) {
             VaultIcon(Glyph.BIOMETRIC, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(8.dp))
             Text("使用指纹或面部识别")
