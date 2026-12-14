@@ -30,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -100,23 +99,22 @@ internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: Graphics
     }
     val plate = rememberGraphicsLayer()
     var plateOrigin by remember { mutableStateOf(Offset.Zero) }
-    val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .46f else .95f),
-        colors.outlineVariant.copy(alpha = .48f), colors.primary.copy(alpha = .30f)))
+    var lightX by remember { mutableFloatStateOf(0f) }
 
     BoxWithConstraints(modifier
         .tabDrag(destinations.size, with(density) { inset.toPx() }, direction,
+            onLightPosition = { lightX = it },
             onPress = { held = it }, onPreview = { preview = it }, onSelect = { confirm(it) })) {
         val cell = (maxWidth - inset * 2) / destinations.size
         // Record just the plate and the real icon/label row. The lens is a sibling,
         // so sampling this layer cannot feed its own pixels back into the next frame.
         Box(Modifier.fillMaxWidth().onGloballyPositioned { plateOrigin = it.positionInRoot() }
-            .shadow(5.dp, CircleShape, clip = false).drawWithContent {
+            .drawWithContent {
             plate.record { this@drawWithContent.drawContent() }
             drawLayer(plate)
-        }.clip(CircleShape).border(1.dp, rim, CircleShape).background(colors.surface)) {
-            if (Build.VERSION.SDK_INT >= 31) NavigationBackdrop(backdrop, sourceOrigin, Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                colors.surfaceContainerLow.copy(alpha = .81f), colors.surfaceContainerHigh.copy(alpha = .68f)))))
+        }) {
+            GlassPlate(backdrop, { sourceOrigin() - plateOrigin }, { lightX }, { lift.value },
+                destinations.size, inset, Modifier.matchParentSize())
             Row(Modifier.fillMaxWidth().selectableGroup().padding(inset)) {
                 destinations.forEachIndexed { index, (label, glyph) ->
                     val selected = index == tab
@@ -195,48 +193,6 @@ private fun MovingLens(plate: GraphicsLayer, page: GraphicsLayer, pageOffset: ()
             colors.primary.copy(alpha = .10f), colors.primary.copy(alpha = .18f))))
             .border(1.dp, highlight, CircleShape))
     }
-}
-
-@Composable
-private fun NavigationBackdrop(layer: GraphicsLayer, sourceOrigin: () -> Offset, modifier: Modifier) {
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    val density = LocalDensity.current.density
-    val effect = remember(size, density) {
-        when {
-            size == IntSize.Zero -> null
-            Build.VERSION.SDK_INT >= 33 -> lensEffect(size, density)
-            Build.VERSION.SDK_INT >= 31 -> blurEffect(density)
-            else -> null
-        }
-    }
-    Spacer(modifier.onGloballyPositioned { origin = it.positionInRoot() }.onSizeChanged { size = it }
-        .graphicsLayer { renderEffect = effect; clip = true }.drawBehind {
-            val delta = sourceOrigin() - origin
-            translate(delta.x, delta.y) { drawLayer(layer) }
-        })
-}
-
-@RequiresApi(31)
-private fun blurEffect(density: Float) = android.graphics.RenderEffect.createBlurEffect(
-    2f * density, 2f * density, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
-
-@RequiresApi(33)
-private fun lensEffect(size: IntSize, density: Float): androidx.compose.ui.graphics.RenderEffect {
-    val radius = size.height / 2f
-    val shader = android.graphics.RuntimeShader(RoundedRectRefractionShaderString).apply {
-        setFloatUniform("size", size.width.toFloat(), size.height.toFloat())
-        setFloatUniform("offset", 0f, 0f)
-        setFloatUniform("cornerRadii", radius, radius, radius, radius)
-        setFloatUniform("refractionHeight", minOf(10f * density, radius))
-        setFloatUniform("refractionAmount", -12f * density)
-        setFloatUniform("depthEffect", 0f)
-    }
-    val refraction = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
-    return android.graphics.RenderEffect.createChainEffect(
-        refraction,
-        android.graphics.RenderEffect.createBlurEffect(density * 1.8f, density * 1.8f,
-            android.graphics.Shader.TileMode.CLAMP)).asComposeRenderEffect()
 }
 
 @RequiresApi(33)

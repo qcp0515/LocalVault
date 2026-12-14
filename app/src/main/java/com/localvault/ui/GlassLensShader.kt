@@ -50,11 +50,10 @@ internal const val RoundedRectRefractionShaderString = """
 uniform shader content;
 
 uniform float2 size;
-uniform float2 offset;
 uniform float4 cornerRadii;
 uniform float refractionHeight;
 uniform float refractionAmount;
-uniform float depthEffect;
+uniform float dispersion;
 
 $RoundedRectSDF
 
@@ -64,21 +63,33 @@ float circleMap(float x) {
 
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
-    float2 centeredCoord = (coord + offset) - halfSize;
+    float2 centeredCoord = coord - halfSize;
     float radius = radiusAt(centeredCoord, cornerRadii);
     
     float sd = sdRoundedRect(centeredCoord, halfSize, radius);
-    if (-sd >= refractionHeight) {
-        return content.eval(coord);
+    float depth = max(-sd, 0.0);
+    float2 sampleAt = coord;
+    float3 rgb;
+    if (depth < refractionHeight) {
+        float band = 1.0 - depth / refractionHeight;
+        float2 normal = gradSdRoundedRect(centeredCoord, halfSize, radius);
+        sampleAt += normal * (circleMap(band) * refractionAmount);
+        // Fade dispersion out towards the centre. Only the page is sampled here.
+        float2 split = normal * (dispersion * band * band);
+        rgb = float3(content.eval(sampleAt + split).r, content.eval(sampleAt).g,
+                     content.eval(sampleAt - split).b);
+        // A narrow inner shade and opposing glints give the curved wall depth
+        // even where there is no texture behind it to refract.
+        float facing = dot(normal, float2(-0.60, -0.80));
+        float lip = smoothstep(0.72, 0.97, band);
+        float glint = smoothstep(0.85, 1.0, band) * (0.20 + 0.80 * facing * facing);
+        rgb *= 1.0 - lip * (0.16 - 0.08 * facing);
+        rgb = mix(rgb, float3(1.0), glint * (0.43 + 0.18 * facing));
+    } else {
+        rgb = content.eval(coord).rgb;
     }
-    sd = min(sd, 0.0);
-    
-    float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
-    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius) + depthEffect * normalize(centeredCoord));
-    
-    float2 refractedCoord = coord + d * grad;
-    return content.eval(refractedCoord);
+    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    return half4(clamp(mix(float3(luma), rgb, 1.18), 0.0, 1.0), 1.0);
 }"""
 
 // Magnify through the centre while keeping the meniscus near the actual scene coordinate.
