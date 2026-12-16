@@ -63,6 +63,7 @@ class FillActivity : FragmentActivity() {
             val enabled by auth.enabled.collectAsStateWithLifecycle()
             val opening by auth.opening.collectAsStateWithLifecycle()
             VaultTheme(prefs.theme, prefs.accent) {
+                if (resumed) HapticHost(gate.feedback)
                 Surface(Modifier.fillMaxSize()) {
                     if (resumed) Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
                         Text("填入 " + (target.host ?: pkg), style = MaterialTheme.typography.titleMedium)
@@ -71,7 +72,7 @@ class FillActivity : FragmentActivity() {
                         if (active == null) {
                             if (ui.needsSetup) Text("请先打开本地密码库，创建 PIN 并保存账号。")
                             else LockPage(ui, opening || ui.busy, enabled, auth, gate) {
-                                auth.authenticate(this@FillActivity, false) { message = it }
+                                auth.authenticate(this@FillActivity, false, onUnlocked = gate.feedback::biometricUnlocked) { message = it }
                             }
                         } else key(active.generation) {
                             var choices by remember { mutableStateOf<List<AccountChoice>?>(null) }

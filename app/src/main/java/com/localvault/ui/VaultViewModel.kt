@@ -24,7 +24,7 @@ data class GateUiState(
 )
 
 @HiltViewModel
-class VaultViewModel @Inject constructor(private val session: VaultSession) : ViewModel() {
+class VaultViewModel @Inject constructor(private val session: VaultSession, internal val feedback: VaultFeedback) : ViewModel() {
     val vaultState = session.state
     private val mutableUi = MutableStateFlow(GateUiState())
     val ui = mutableUi.asStateFlow()
@@ -52,10 +52,12 @@ class VaultViewModel @Inject constructor(private val session: VaultSession) : Vi
         viewModelScope.launch {
             try {
                 session.unlock(pin, create = setup)
+                feedback.success()
                 mutableUi.value = GateUiState(loading = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (error is WrongPinException) feedback.reject()
                 val message = when (error) {
                     is InvalidPinException -> "请使用 6–64 位数字，避免重复或连续排列。"
                     is WrongPinException -> if (error.retryAfterMillis > 0)

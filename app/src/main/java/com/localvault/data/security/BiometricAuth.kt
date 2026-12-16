@@ -3,6 +3,7 @@ package com.localvault.data.security
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.os.SystemClock
 import android.util.AtomicFile
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -44,7 +45,8 @@ class BiometricAuth @Inject constructor(
     ) == BiometricManager.BIOMETRIC_SUCCESS
 
     fun authenticate(
-        activity: FragmentActivity, enroll: Boolean, onEnrolled: () -> Unit = {}, message: (String) -> Unit,
+        activity: FragmentActivity, enroll: Boolean, onEnrolled: () -> Unit = {},
+        onUnlocked: (Long) -> Unit = {}, message: (String) -> Unit,
     ) {
         if (!available()) {
             message("设备未配置可用于加密的强生物识别，请使用 PIN。")
@@ -68,6 +70,7 @@ class BiometricAuth @Inject constructor(
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                             if (request != requestId) return
                             prompt = null
+                            val recognizedAt = SystemClock.elapsedRealtime()
                             if (!enroll) mutableOpening.value = true
                             activity.lifecycleScope.launch {
                                 try {
@@ -88,6 +91,7 @@ class BiometricAuth @Inject constructor(
                                             val keys = try { KeyBundle.decode(raw) } finally { raw.fill(0) }
                                             session.unlockBiometric(keys, ticket)
                                         }
+                                        if (request == requestId) onUnlocked(SystemClock.elapsedRealtime() - recognizedAt)
                                     }
                                 } catch (cancelled: CancellationException) {
                                     session.lock()

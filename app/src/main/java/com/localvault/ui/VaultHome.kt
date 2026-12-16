@@ -159,7 +159,7 @@ fun VaultHome(
             }
         }
         if (backdrop != null) {
-            VaultNavigation(tab, selectTab, backdrop, { sourceOrigin },
+            VaultNavigation(tab, selectTab, model.feedback, backdrop, { sourceOrigin },
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = dockSideMargin, vertical = dockBottomMargin)
                     .widthIn(max = 388.dp).fillMaxWidth()
                     .onSizeChanged { dockHeight = with(density) { it.height.toDp() } })
@@ -205,6 +205,7 @@ private fun VaultHeader(title: String, lock: () -> Unit) {
 
 @Composable
 private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<EntrySummary>, listState: LazyListState, clearance: Dp, revealEntry: String?, actionsForId: String?, onRevealed: () -> Unit, create: () -> Unit, open: (EntrySummary) -> Unit, actions: (EntrySummary) -> Unit) {
+    val settings by model.settings.collectAsStateWithLifecycle()
     val query by model.search.collectAsStateWithLifecycle()
     val category by model.category.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
@@ -278,7 +279,7 @@ private fun ColumnScope.EntryList(model: VaultContentViewModel, entries: List<En
                 Surface(modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }, shape = MaterialTheme.shapes.medium,
                     color = if (focused) colors.primaryContainer else colors.surfaceContainerLow,
                     border = BorderStroke(1.dp, if (focused) colors.primary else colors.outlineVariant.copy(alpha = .45f))) {
-                    Row(Modifier.clip(MaterialTheme.shapes.medium).combinedClickable(interactionSource = interaction, hapticFeedbackEnabled = true, onClickLabel = "查看条目",
+                    Row(Modifier.clip(MaterialTheme.shapes.medium).combinedClickable(interactionSource = interaction, hapticFeedbackEnabled = settings.haptics, onClickLabel = "查看条目",
                         onLongClickLabel = "条目快捷操作", onLongClick = { actions(entry) }, onClick = { open(entry) })
                         .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 5.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -398,6 +399,7 @@ private fun SettingsPanel(model: VaultContentViewModel, clearance: Dp, biometric
                     }
                 }
             }
+            ToggleRow("振动反馈", settings.haptics) { model.haptics(it) }
         }
         VaultPanel {
             Text("安全", style = MaterialTheme.typography.titleLarge)

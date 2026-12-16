@@ -49,6 +49,7 @@ class VaultContentViewModel @Inject constructor(
     private val repository: VaultRepository,
     private val session: VaultSession,
     private val preferences: VaultPreferences,
+    internal val feedback: VaultFeedback,
     private val generator: PasswordGenerator,
     private val clipboard: SensitiveClipboard,
     private val backup: BackupRepository,
@@ -121,6 +122,7 @@ class VaultContentViewModel @Inject constructor(
 
     suspend fun keepDraft(entry: VaultEntry): Boolean = try {
         repository.writeDraft(entry)
+        feedback.success()
         confirm("草稿已保留")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
@@ -140,6 +142,7 @@ class VaultContentViewModel @Inject constructor(
             if (!matchesEntrySearch(entry.title, entry.username, entry.website, term)) search.value = ""
             if (category.value != entry.category) category.value = null
         }
+        feedback.success()
         confirm("已保存")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
@@ -169,10 +172,16 @@ class VaultContentViewModel @Inject constructor(
         if (session.state.value !is VaultState.Unlocked) return
         try {
             clipboard.copy(password)
+            feedback.success()
             confirm("已复制")
         } catch (_: SecurityException) {
             report("系统暂不允许访问剪贴板，请返回应用后重试。")
         }
+    }
+    fun haptics(enabled: Boolean) = viewModelScope.launch {
+        try { preferences.setHaptics(enabled) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { report("振动反馈设置保存失败，请重试。") }
     }
     fun theme(value: ThemeMode) = viewModelScope.launch {
         try { preferences.setTheme(value) }
@@ -197,9 +206,11 @@ class VaultContentViewModel @Inject constructor(
 
     suspend fun changePin(old: CharArray, new: CharArray): Boolean = try {
         session.changePin(old, new)
+        feedback.success()
         confirm("PIN 已修改")
         true
     } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: com.localvault.data.security.WrongPinException) { feedback.reject(); false }
     catch (_: Exception) { false }
     finally { old.fill('\u0000'); new.fill('\u0000') }
 
@@ -224,6 +235,7 @@ class VaultContentViewModel @Inject constructor(
                     requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes.bytes) }
                 }
                 preferences.recordBackup(bytes.revision)
+                feedback.success()
                 confirm("加密备份已保存。请妥善保管独立备份口令。", extended = true)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { report("文件写入失败，目标文件可能不完整，请重新导出。") }

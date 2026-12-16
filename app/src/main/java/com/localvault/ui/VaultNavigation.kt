@@ -56,7 +56,7 @@ internal val dockBottomMargin = 14.dp
 private val inset = 6.dp
 
 @Composable
-internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: GraphicsLayer,
+internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, feedback: VaultFeedback, backdrop: GraphicsLayer,
     sourceOrigin: () -> Offset, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
@@ -103,6 +103,7 @@ internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: Graphics
 
     BoxWithConstraints(modifier
         .tabDrag(destinations.size, with(density) { inset.toPx() }, direction,
+            onTick = feedback::tick,
             onLightPosition = { lightX = it },
             onPress = { held = it }, onPreview = { preview = it }, onSelect = { confirm(it) })) {
         val cell = (maxWidth - inset * 2) / destinations.size
@@ -125,7 +126,7 @@ internal fun VaultNavigation(tab: Int, select: (Int) -> Unit, backdrop: Graphics
                     // The lens supplies press feedback. A separate ripple would stay behind during a drag.
                     Column(Modifier.weight(1f).then(focusRing).onFocusChanged { focused = it.isFocused }
                         .selectable(selected, role = Role.Tab, interactionSource = null, indication = null,
-                            onClick = { confirm(index) })
+                            onClick = { feedback.tick(); confirm(index) })
                         .heightIn(min = 52.dp).padding(vertical = 4.dp), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         CompositionLocalProvider(LocalContentColor provides ink) {

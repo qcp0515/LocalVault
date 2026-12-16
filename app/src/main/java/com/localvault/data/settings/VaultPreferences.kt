@@ -2,6 +2,7 @@ package com.localvault.data.settings
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -31,6 +32,7 @@ data class VaultSettings(
     val accent: ThemeAccent = ThemeAccent.INDIGO,
     val lastBackup: Long = 0L,
     val backupRevision: Long = 0L,
+    val haptics: Boolean = true,
 )
 
 @Singleton
@@ -49,6 +51,7 @@ class VaultPreferences @Inject constructor(
             (prefs[MINUTES] ?: 0).takeIf { it in ALLOWED_MINUTES } ?: 0,
             ThemeAccent.entries.firstOrNull { it.name == prefs[ACCENT] } ?: ThemeAccent.INDIGO,
             prefs[BACKUP_TIME] ?: 0L, prefs[BACKUP_REVISION] ?: 0L,
+            haptics = prefs[HAPTICS] ?: true,
         )
     }.stateIn(scope, SharingStarted.Eagerly, VaultSettings())
 
@@ -61,6 +64,7 @@ class VaultPreferences @Inject constructor(
         }
     }
 
+    suspend fun setHaptics(enabled: Boolean) { store.edit { it[HAPTICS] = enabled } }
     suspend fun setTheme(theme: ThemeMode) { store.edit { it[THEME] = theme.name } }
     suspend fun setAccent(accent: ThemeAccent) { store.edit { it[ACCENT] = accent.name } }
     suspend fun setLockMinutes(minutes: Int) {
@@ -71,6 +75,7 @@ class VaultPreferences @Inject constructor(
         val ALLOWED_MINUTES = listOf(0, 1, 2, 5)
         private val BACKUP_TIME = longPreferencesKey("last_successful_backup")
         private val BACKUP_REVISION = longPreferencesKey("exported_revision")
+        private val HAPTICS = booleanPreferencesKey("haptic_feedback")
         private val THEME = stringPreferencesKey("theme")
         private val ACCENT = stringPreferencesKey("theme_accent")
         private val MINUTES = intPreferencesKey("lock_minutes")

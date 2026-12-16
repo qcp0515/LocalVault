@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.luminance
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.localvault.ui.HapticHost
 import com.localvault.ui.VaultScreen
 import com.localvault.ui.VaultViewModel
 import com.localvault.ui.theme.VaultTheme
@@ -48,8 +49,10 @@ class MainActivity : FragmentActivity() {
                         isAppearanceLightNavigationBars = lightBackground
                     }
                 }
+                if (foreground) HapticHost(viewModel.feedback)
                 VaultScreen(viewModel, contentModel, foreground) { enroll ->
                     contentModel.biometric.authenticate(this, enroll,
+                        onUnlocked = viewModel.feedback::biometricUnlocked,
                         onEnrolled = { contentModel.confirm("已启用生物识别") },
                         message = contentModel::report,
                     )

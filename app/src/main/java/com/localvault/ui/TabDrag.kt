@@ -16,6 +16,7 @@ internal fun Modifier.tabDrag(
     count: Int,
     insetPx: Float,
     direction: LayoutDirection,
+    onTick: () -> Unit,
     onLightPosition: (Float) -> Unit,
     onPress: (Boolean) -> Unit,
     onPreview: (TabPreview?) -> Unit,
@@ -31,6 +32,7 @@ internal fun Modifier.tabDrag(
         val start = logical(down.position.x)
         val anchor = start.roundToInt().coerceIn(0, count - 1)
         val motion = TabMotion(anchor.toFloat(), down.uptimeMillis)
+        val ticks = TabTicks(anchor)
         var dragging = false
         // Physical x tracks the highlight, independently of RTL and the drag anchor.
         onLightPosition(down.position.x)
@@ -51,7 +53,10 @@ internal fun Modifier.tabDrag(
                     val released = pointer.changedToUp()
                     pointer.consume()
                     onPreview(motion.sample(target, pointer.uptimeMillis))
-                    if (released && pointer.position.y in 0f..size.height.toFloat()) onSelect(target.roundToInt())
+                    if (pointer.position.y in 0f..size.height.toFloat()) {
+                        repeat(ticks.advance(target, released)) { onTick() }
+                        if (released) onSelect(target.roundToInt())
+                    }
                 }
                 if (!pointer.pressed) break
             }
