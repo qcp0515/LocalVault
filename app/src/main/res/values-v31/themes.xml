@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.LocalVault" parent="VaultWindow">
+        <item name="android:windowSplashScreenBackground">@color/vault_surface</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/vault_splash</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

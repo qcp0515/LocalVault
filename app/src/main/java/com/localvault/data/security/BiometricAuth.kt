@@ -107,7 +107,7 @@ class BiometricAuth @Inject constructor(
                 prompt = dialog
                 dialog.authenticate(
                     BiometricPrompt.PromptInfo.Builder()
-                        .setTitle(if (enroll) "启用生物识别" else "解锁本地密码库")
+                        .setTitle(if (enroll) "启用生物识别" else "解锁密码证件夹")
                         .setSubtitle("验证后解密此设备上的密码库密钥")
                         .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                         .setNegativeButtonText(if (enroll) "取消" else "使用 PIN")

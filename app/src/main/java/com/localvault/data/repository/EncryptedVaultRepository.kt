@@ -6,6 +6,9 @@ import kotlinx.coroutines.flow.flowOn
 import androidx.room.withTransaction
 import com.localvault.data.local.EntryDraftEntity
 import com.localvault.data.local.EntryEntity
+import com.localvault.data.local.WalletRow
+import com.localvault.data.local.saveWalletRow
+import com.localvault.data.local.clearPasswordDraft
 import com.localvault.data.security.FieldCipher
 import com.localvault.data.security.VaultSession
 import com.localvault.domain.model.EntryCategory
@@ -36,7 +39,8 @@ class EncryptedVaultRepository @Inject constructor(
                 val rows = session.withVault { db, _ -> db.entries().observeSummaries(title, category?.name) }
                 emitAll(rows.map { list ->
                     session.requireGeneration(state.generation)
-                    list.map { EntrySummary(it.id, it.title, it.username, EntryCategory.valueOf(it.category), it.updatedAt, it.favorite) }
+                    list.map { EntrySummary(it.id, it.title, it.username, EntryCategory.valueOf(it.category),
+                        it.updatedAt, it.favorite, it.appPackage, it.website) }
                 })
             }.catch { error ->
                 if (session.state.value != state) emit(emptyList()) else throw error
@@ -55,23 +59,34 @@ class EncryptedVaultRepository @Inject constructor(
             db.entries().readDraft()?.entry?.decrypt(key)
         }
 
-    override suspend fun writeDraft(entry: VaultEntry) {
+    override suspend fun writeDraft(entry: VaultEntry, metadata: WalletRow?) {
         validate(entry)
-        session.withVault { db, key -> db.entries().writeDraft(EntryDraftEntity(entry.encrypt(key))) }
+        session.withVault { db, key -> db.withTransaction {
+            db.entries().writeDraft(EntryDraftEntity(entry.encrypt(key)))
+            if (metadata != null) {
+                require(metadata.kind == "pass" && metadata.id == "draft:pass")
+                db.saveWalletRow(metadata)
+            }
+            db.entries().mark(BackupChange("draft:pass"))
+        } }
     }
 
     override suspend fun clearDraft() {
-        session.withVault { db, _ -> db.entries().clearDraft() }
+        session.withVault { db, _ -> db.withTransaction { db.clearPasswordDraft() } }
     }
 
-    override suspend fun save(entry: VaultEntry, finishDraft: Boolean) {
+    override suspend fun save(entry: VaultEntry, finishDraft: Boolean, metadata: WalletRow?) {
         validate(entry)
         require(entry.title.isNotBlank() && entry.password.isNotEmpty())
         session.withVault { db, key ->
             db.withTransaction {
-                db.entries().save(entry.encrypt(key, db.entries().favorite(entry.id) ?: false))
+                db.entries().save(entry.encrypt(key, db.entries().favorite(entry.id) ?: entry.favorite))
+                if (metadata != null) {
+                    require(metadata.kind == "pass" && metadata.id == "pass:${entry.id}")
+                    db.saveWalletRow(metadata)
+                }
                 db.entries().mark(BackupChange(entry.id))
-                if (finishDraft) db.entries().clearDraft()
+                if (finishDraft) db.clearPasswordDraft()
             }
         }
     }
@@ -99,6 +114,7 @@ class EncryptedVaultRepository @Inject constructor(
     override suspend fun delete(id: String) {
         session.withVault { db, _ -> db.withTransaction {
             db.entries().delete(id)
+            db.wallet().remove("pass:$id")
             db.entries().mark(BackupChange(id))
         } }
     }

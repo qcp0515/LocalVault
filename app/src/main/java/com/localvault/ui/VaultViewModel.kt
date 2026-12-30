@@ -26,6 +26,8 @@ data class GateUiState(
 @HiltViewModel
 class VaultViewModel @Inject constructor(private val session: VaultSession, internal val feedback: VaultFeedback) : ViewModel() {
     val vaultState = session.state
+    internal fun isCurrent(unlock: com.localvault.domain.security.VaultState.Unlocked) =
+        vaultState.value == unlock
     private val mutableUi = MutableStateFlow(GateUiState())
     val ui = mutableUi.asStateFlow()
 

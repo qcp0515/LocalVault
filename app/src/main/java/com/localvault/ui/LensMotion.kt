@@ -10,8 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 
-// At normal animation scale the tap peaks at ~170 ms, dips at ~395 ms,
-// then returns through the resting size at ~540 ms.
+// The release starts only after the lens approaches its destination. Keep the
+// original spring for the inward dip, then the smaller outward rebound.
 internal const val lensRiseMillis = 170
 internal val lensSnap = spring<Float>(dampingRatio = .81f, stiffness = 158f, visibilityThreshold = .002f)
 internal val lensRelease = spring<Float>(dampingRatio = .47f, stiffness = 250f, visibilityThreshold = .004f)
@@ -21,7 +21,7 @@ internal data class LensFrame(val width: Float, val height: Float, val refractio
 internal fun lensFrame(lift: Float, stretch: Float, squeeze: Float, plateScale: Float): LensFrame {
     // The small rebound moves the rim only. It must never turn the optics back on.
     val optical = ((lift - .08f) / .92f).coerceIn(0f, 1f)
-    val heldHeight = minOf(1.48f, plateScale * 1.25f)
+    val heldHeight = minOf(1.44f, plateScale * 1.19f)
     // While held, interpolate strictly between the plate and the slow-drag shell.
     val dragHeight = heldHeight + (plateScale - heldHeight) * squeeze.coerceIn(0f, 1f)
     return LensFrame(
@@ -44,5 +44,6 @@ internal fun animatedLensFrame(lift: Float, preview: TabPreview?, plateScale: Fl
     }
     val stretch by animateFloatAsState(speed, spring(1f, 1150f, .002f), label = "lensWidth")
     val squeeze by animateFloatAsState(speed, spring(1f, 760f, .002f), label = "lensHeight")
+    // Use the full range between the measured dock and the slow-drag height.
     return lensFrame(lift, stretch, squeeze, plateScale)
 }

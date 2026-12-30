@@ -34,6 +34,7 @@ class EntrySummaryRow(
     val updatedAt: Long,
     val website: String,
     val favorite: Boolean,
+    val appPackage: String? = null,
 ) {
     override fun toString() = "EntrySummaryRow(REDACTED)"
 }

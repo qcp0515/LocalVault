@@ -13,11 +13,16 @@ android {
         applicationId = "com.localvault"
         minSdk = 28
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.5.2"
+        versionCode = 18
+        versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        create("showcase") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".showcase"
+            matchingFallbacks += "debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -28,7 +33,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.isReturnDefaultValues = false }
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 }
@@ -90,3 +95,4 @@ tasks.configureEach {
         mustRunAfter(tasks.matching { it.name.startsWith("hiltJavaCompile") })
     }
 }
+

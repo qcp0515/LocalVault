@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="120" android:viewportHeight="120">
+    <!-- A transparent, theme-aware mark for the system splash. The launcher is unchanged. -->
+    <path android:fillColor="@color/vault_pocket"
+        android:pathData="M31,53C31,46 34,43 41,43H79C86,43 89,46 89,53V75H31Z" />
+    <group android:pivotX="47" android:pivotY="48" android:rotation="-11">
+        <path android:fillColor="#7598C9" android:pathData="M34,40Q34,35 39,35H60Q65,35 65,40V66H34Z"/>
+        <path android:fillColor="#EFF5FF" android:pathData="M40,43a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M38,51Q38,46.5 43,46.5Q48,46.5 48,51ZM50,42H60V44H50ZM50,46H57V48H50Z"/>
+    </group>
+    <group android:pivotX="73" android:pivotY="52" android:rotation="12">
+        <path android:fillColor="#90C6FF" android:pathData="M59,43Q59,38 64,38H81Q86,38 86,43V67H59Z"/>
+        <path android:fillColor="#00000000" android:strokeColor="#285998" android:strokeWidth="1.7" android:strokeLineCap="round"
+            android:pathData="M68,50A5,5 0,1 1,75,53M68,47V50H71M78,47V44H75"/>
+    </group>
+    <path android:fillColor="@color/vault_card" android:pathData="M40,57Q40,52 45,52H72Q77,52 77,57V74H40Z"/>
+    <path android:fillColor="#1B3763" android:pathData="M45,58H52V63H45ZM46,58V57A2.5,2.5 0,0 1,51,57V58H49.8V57A1.3,1.3 0,0 0,47.2,57V58ZM55,60a1.35,1.35 0,1 0,2.7 0a1.35,1.35 0,1 0,-2.7 0M60,60a1.35,1.35 0,1 0,2.7 0a1.35,1.35 0,1 0,-2.7 0M65,60a1.35,1.35 0,1 0,2.7 0a1.35,1.35 0,1 0,-2.7 0M70,60a1.35,1.35 0,1 0,2.7 0a1.35,1.35 0,1 0,-2.7 0"/>
+    <path android:fillColor="@color/vault_pocket" android:pathData="M31,53Q60,79 89,53V74C89,83 86,86 77,86H43C34,86 31,83 31,74Z"/>
+    <path android:fillColor="@color/vault_card" android:pathData="M54,75a6,6 0,1 0,12 0a6,6 0,1 0,-12 0"/>
+    <path android:fillColor="@color/vault_pocket" android:pathData="M57,74H63V78H57ZM58,74V73a2,2 0,0 1,4 0V74H61V73a1,1 0,0 0,-2 0V74Z"/>
+</vector>

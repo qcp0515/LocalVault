@@ -9,8 +9,9 @@ import com.localvault.domain.model.matchesEntrySearch
 
 @Dao
 interface EntryDao {
-    @Query("""SELECT id, title, username, website, category, updatedAt, favorite FROM entries
-        WHERE (:category IS NULL OR category = :category) ORDER BY favorite DESC, updatedAt DESC, id""")
+    @Query("""SELECT e.id, e.title, e.username, e.website, e.category, e.updatedAt, e.favorite,
+        l.packageName AS appPackage FROM entries e LEFT JOIN app_links l ON e.id = l.entryId
+        WHERE (:category IS NULL OR e.category = :category) ORDER BY e.favorite DESC, e.updatedAt DESC, e.id""")
     fun summaries(category: String?): Flow<List<EntrySummaryRow>>
 
     fun observeSummaries(title: String, category: String?): Flow<List<EntrySummaryRow>> =
@@ -45,12 +46,13 @@ interface EntryDao {
     @Query("DELETE FROM app_links WHERE entryId = :id")
     suspend fun unlink(id: String)
 
-    @Query("""SELECT e.id, e.title, e.username, e.website, e.category, e.updatedAt, e.favorite FROM entries e
+    @Query("""SELECT e.id, e.title, e.username, e.website, e.category, e.updatedAt, e.favorite,
+        l.packageName AS appPackage FROM entries e
         JOIN app_links l ON e.id=l.entryId WHERE l.packageName=:pkg AND l.signer=:signer
         ORDER BY e.favorite DESC, e.title""")
     suspend fun nativeCandidates(pkg: String, signer: String): List<EntrySummaryRow>
 
-    @Query("SELECT id,title,username,website,category,updatedAt,favorite FROM entries WHERE website != '' ORDER BY favorite DESC, title")
+    @Query("SELECT id,title,username,website,category,updatedAt,favorite,NULL AS appPackage FROM entries WHERE website != '' ORDER BY favorite DESC, title")
     suspend fun websiteCandidates(): List<EntrySummaryRow>
 
     @Query("SELECT * FROM entries WHERE id = :id")
@@ -58,6 +60,9 @@ interface EntryDao {
 
     @Query("SELECT * FROM entries ORDER BY id LIMIT :limit")
     suspend fun getAll(limit: Int): List<EntryEntity>
+
+    @Query("SELECT * FROM entries WHERE id > :after ORDER BY id LIMIT 1")
+    suspend fun next(after: String): EntryEntity?
 
     @Upsert
     suspend fun save(entry: EntryEntity)

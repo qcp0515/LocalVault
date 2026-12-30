@@ -26,8 +26,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
-// This layer expands inside the recorded plate. The label row, hit targets and
-// moving lens all stay in the original coordinate system.
+// The dock never changes its outline. The finger moves the glint, and the
+// separate lens can extend beyond the rim without resizing its sampling source.
 @Composable
 internal fun GlassPlate(page: GraphicsLayer, pageOffset: () -> Offset, lightX: () -> Float,
     lift: () -> Float, tabs: Int, inset: Dp, modifier: Modifier) {
@@ -43,12 +43,7 @@ internal fun GlassPlate(page: GraphicsLayer, pageOffset: () -> Offset, lightX: (
             else -> null
         }
     }
-    // Read animation state during drawing only. Allow the small release undershoot.
-    fun stretch(width: Float) = 1f + lift().coerceIn(-.18f, 1f) * 8f * density / width.coerceAtLeast(1f)
-    fun rise() = 1f + lift().coerceIn(-.18f, 1f) * .025f
     Box(modifier.onSizeChanged { bounds = it }.graphicsLayer {
-        scaleX = stretch(size.width)
-        scaleY = rise()
         shadowElevation = 5.dp.toPx()
         shape = CircleShape
         clip = true
@@ -57,42 +52,38 @@ internal fun GlassPlate(page: GraphicsLayer, pageOffset: () -> Offset, lightX: (
             Spacer(Modifier.matchParentSize().graphicsLayer { renderEffect = effect; clip = true }
                 .drawBehind {
                     // The captured page can be transparent between cards. Supply an
-                    // opaque source before separating RGB and undo the shell scale.
+                    // opaque source before separating RGB.
                     drawRect(colors.surface)
                     val delta = pageOffset()
-                    scale(1f / stretch(size.width), 1f / rise(), pivot = center) {
-                        translate(delta.x, delta.y) { drawLayer(page) }
-                    }
+                    translate(delta.x, delta.y) { drawLayer(page) }
                 })
         }
         Spacer(Modifier.matchParentSize().drawWithCache {
             val tint = Brush.verticalGradient(listOf(
-                colors.surfaceContainerLow.copy(alpha = if (dark) .45f else .41f),
-                colors.surfaceContainerHigh.copy(alpha = if (dark) .39f else .35f)))
+                if (dark) Color(0xAF444448) else Color(0xC7FFFFFF),
+                if (dark) Color(0xA537373A) else Color(0xBDF9F9FB)))
             // Protect the ink, not the entire plate. Leave the perimeter and
             // the spaces between destinations open to the refracted page.
             val cell = (size.width - 2f * inset.toPx()) / tabs
             val shields = List(tabs) { index ->
                 Brush.radialGradient(
-                    0f to colors.surface.copy(alpha = .56f),
-                    .45f to colors.surface.copy(alpha = .44f),
-                    1f to colors.surface.copy(alpha = 0f),
+                    0f to colors.surfaceContainerHigh.copy(alpha = .44f),
+                    .45f to colors.surfaceContainerHigh.copy(alpha = .37f),
+                    1f to colors.surfaceContainerHigh.copy(alpha = 0f),
                     center = Offset(inset.toPx() + cell * (index + .5f), size.height * .53f),
                     radius = minOf(cell * .46f, size.height * .69f))
             }
             val shine = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (dark) .16f else .68f),
-                .10f to Color.White.copy(alpha = if (dark) .025f else .10f),
+                0f to Color.White.copy(alpha = if (dark) .07f else .35f),
+                .10f to Color.White.copy(alpha = if (dark) .012f else .06f),
                 .38f to Color.Transparent, .84f to Color.Transparent,
-                .98f to colors.primary.copy(alpha = if (dark) .14f else .10f),
-                1f to Color.White.copy(alpha = .34f))
+                .98f to Color.Gray.copy(alpha = .03f),
+                1f to Color.White.copy(alpha = .06f))
             val rim = Brush.linearGradient(
-                0f to Color.White.copy(alpha = if (dark) .68f else .98f),
-                .30f to colors.primary.copy(alpha = .18f),
-                .62f to Color.White.copy(alpha = if (dark) .22f else .87f),
-                .85f to colors.primary.copy(alpha = .28f),
-                1f to Color.White.copy(alpha = .86f))
-            val line = 1.dp.toPx()
+                0f to Color.White.copy(alpha = if (dark) .10f else .50f),
+                .3f to Color.Transparent, .75f to Color.Transparent,
+                1f to Color.White.copy(alpha = if (dark) .07f else .25f))
+            val line = .7.dp.toPx()
             val edge = Stroke(line)
             val origin = Offset(line / 2f, line / 2f)
             val extent = Size(size.width - line, size.height - line)
@@ -108,7 +99,7 @@ internal fun GlassPlate(page: GraphicsLayer, pageOffset: () -> Offset, lightX: (
                 drawRoundRect(rim, origin, extent, radius, style = edge)
                 val power = lift().coerceIn(0f, 1f)
                 if (power > 0f) {
-                    val x = center.x + (lightX().coerceIn(0f, size.width) - center.x) / stretch(size.width)
+                    val x = lightX().coerceIn(0f, size.width)
                     val light = Brush.radialGradient(listOf(Color.White, Color.Transparent),
                         center = Offset(x, 0f), radius = size.height * 1.58f)
                     drawRect(light, alpha = power * if (dark) .15f else .38f)
@@ -129,9 +120,11 @@ private fun plateLens(size: IntSize, density: Float): RenderEffect {
     val shader = android.graphics.RuntimeShader(RoundedRectRefractionShaderString).apply {
         setFloatUniform("size", size.width.toFloat(), size.height.toFloat())
         setFloatUniform("cornerRadii", radius, radius, radius, radius)
-        setFloatUniform("refractionHeight", minOf(23f * density, radius))
-        setFloatUniform("refractionAmount", -22f * density)
-        setFloatUniform("dispersion", .85f * density)
+        // Keep displacement proportional to band width even on short docks.
+        val band = minOf(18f * density, radius)
+        setFloatUniform("refractionHeight", band)
+        setFloatUniform("refractionAmount", -.26f * band)
+        setFloatUniform("dispersion", .35f * density)
     }
     return android.graphics.RenderEffect.createChainEffect(
         android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"),

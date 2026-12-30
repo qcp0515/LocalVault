@@ -1,3 +1,8 @@
 <resources>
-    <color name="icon_background">#414FBD</color>
+    <color name="icon_background">#F9F4ED</color>
+    <color name="vault_surface">#F2F2F7</color>
+    <color name="vault_privacy">#DDE6F4</color>
+    <color name="vault_pocket">#153563</color>
+    <color name="vault_card">#FFFFFF</color>
+    <bool name="light_window">true</bool>
 </resources>

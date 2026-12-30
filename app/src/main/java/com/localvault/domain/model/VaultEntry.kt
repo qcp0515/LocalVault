@@ -11,6 +11,8 @@ class EntrySummary(
     val category: EntryCategory,
     val updatedAt: Long,
     val favorite: Boolean = false,
+    val appPackage: String? = null,
+    val website: String = "",
 ) {
     override fun toString() = "EntrySummary(REDACTED)"
 }

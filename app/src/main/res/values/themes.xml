@@ -1,6 +1,12 @@
 <resources>
-    <style name="Theme.LocalVault" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowLightStatusBar">false</item>
+    <style name="VaultWindow" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/vault_surface</item>
+        <item name="android:colorBackground">@color/vault_privacy</item>
+        <item name="android:statusBarColor">@color/vault_surface</item>
+        <item name="android:navigationBarColor">@color/vault_surface</item>
+        <item name="android:windowLightStatusBar">@bool/light_window</item>
+        <item name="android:windowLightNavigationBar">@bool/light_window</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+    <style name="Theme.LocalVault" parent="VaultWindow" />
 </resources>

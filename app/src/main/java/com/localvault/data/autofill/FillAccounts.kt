@@ -11,11 +11,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
+import org.json.JSONObject
 import javax.inject.Inject
 
 data class InstalledApp(val label: String, val pkg: String)
 data class FillTarget(val pkg: String, val signer: String, val host: String?)
-class AccountChoice(val id: String, val title: String, val username: String)
+class AccountChoice(val id: String, val title: String, val username: String, val alias: String)
+
+private fun JSONObject?.deviceOnly() = this?.optString("purpose") == "设备解锁"
 
 object BrowserTrust {
     // Release certificates from Google's published privileged browser list (see README).
@@ -40,34 +43,43 @@ class FillAccounts @Inject constructor(@param:ApplicationContext private val con
         }
     } catch (_: PackageManager.NameNotFoundException) { null }
 
-    suspend fun installed() = withContext(Dispatchers.IO) {
+    suspend fun installed(includeBrowsers: Boolean = false) = withContext(Dispatchers.IO) {
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { InstalledApp(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
-            .distinctBy { it.pkg }.filter { it.pkg != context.packageName && it.pkg !in BrowserTrust.pins }
+            .distinctBy { it.pkg }.filter { it.pkg != context.packageName && (includeBrowsers || it.pkg !in BrowserTrust.pins) }
             .sortedBy { it.label.lowercase() }
     }
     suspend fun linked(id: String) = session.withVault { db, _ -> db.entries().linkFor(id)?.packageName }
     suspend fun bind(id: String, pkg: String?) = session.withVault { db, _ ->
         if (pkg == null) db.entries().unlink(id) else {
             require(pkg != context.packageName && pkg !in BrowserTrust.pins)
+            require(!db.wallet().get("pass:$id")?.let { JSONObject(it.content) }.deviceOnly())
             db.entries().link(AppLink(id, pkg, requireNotNull(signer(pkg))))
         }
     }
     suspend fun choices(target: FillTarget) = session.withVault { db, _ ->
         require(signer(target.pkg) == target.signer)
         val dao = db.entries()
-        val rows = if (target.host == null) dao.nativeCandidates(target.pkg, target.signer)
+        val rows = if (target.host == null) {
+                require(target.pkg !in BrowserTrust.pins)
+                dao.nativeCandidates(target.pkg, target.signer)
+            }
             else {
                 require(BrowserTrust.pins[target.pkg] == target.signer)
                 dao.websiteCandidates().filter { WebAddress.host(it.website, true) == target.host }
             }
-        rows.map { AccountChoice(it.id, it.title, it.username) }
+        rows.mapNotNull { row ->
+            val metadata = db.wallet().get("pass:${row.id}")?.let { JSONObject(it.content) }
+            if (metadata.deviceOnly()) null
+            else AccountChoice(row.id, row.title, row.username, metadata?.optString("alias").orEmpty())
+        }
     }
     /** Recheck the binding inside the same session operation that releases the secret. */
     suspend fun credential(target: FillTarget, id: String) = session.withVault(discard = { it.second.fill(0) }) { db, key ->
         require(signer(target.pkg) == target.signer)
         val dao = db.entries()
         val row = requireNotNull(dao.get(id))
+        require(!db.wallet().get("pass:$id")?.let { JSONObject(it.content) }.deviceOnly())
         if (target.host == null) {
             val link = requireNotNull(dao.linkFor(id))
             require(link.packageName == target.pkg && link.signer == target.signer && target.pkg !in BrowserTrust.pins)

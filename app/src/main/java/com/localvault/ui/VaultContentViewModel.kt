@@ -5,7 +5,13 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.localvault.data.autofill.FillAccounts
-import com.localvault.data.backup.BackupSnapshot
+import com.localvault.data.local.WalletRow
+import com.localvault.data.repository.WalletStore
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import com.localvault.data.backup.BackupRepository
 import com.localvault.data.security.BiometricAuth
 import com.localvault.data.security.SensitiveClipboard
@@ -40,6 +46,7 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 class EntryPageData(val generation: Long, val entries: List<EntrySummary>)
+class WalletPage(val generation: Long, val rows: List<WalletRow>)
 
 // Each event has its own identity, including repeated copies of the same field.
 internal class VaultNotice(val text: String, val success: Boolean = false, val extended: Boolean = !success)
@@ -64,7 +71,64 @@ class VaultContentViewModel @Inject constructor(
     internal val message = mutableMessage.asStateFlow()
     private val mutableImportUri = MutableStateFlow<Uri?>(null)
     val importUri = mutableImportUri.asStateFlow()
-    private var pendingExport: BackupSnapshot? = null // Ciphertext only; safe across the file picker.
+    private class PendingExport(val file: File, val revision: Long)
+    private var pendingExport: PendingExport? = null // Ciphertext only; safe across the file picker.
+    private val store = WalletStore(session)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val wallet = session.state.flatMapLatest { state ->
+        if (state !is VaultState.Unlocked) flowOf(null) else flow<WalletPage?> {
+            val records = session.withVault { db, _ -> db.wallet().observe() }
+            emitAll(records.map {
+                session.requireGeneration(state.generation)
+                WalletPage(state.generation, it)
+            })
+        }.catch { error ->
+            if (error is CancellationException) throw error
+            if (!gateClosed()) report("无法读取资料，请重新解锁。")
+            emit(null)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private suspend fun attempt(message: String, operation: suspend () -> Unit): Boolean = try {
+        operation()
+        true
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { if (!gateClosed()) report(message); false }
+
+    suspend fun putRow(row: WalletRow, clearDraft: Boolean = false): Boolean =
+        attempt("保存失败，原有记录未变更。") { store.put(listOf(row), clearDraft) }
+
+    suspend fun putRows(rows: List<WalletRow>): Boolean =
+        attempt("保存失败，原有记录未变更。") { store.put(rows) }
+
+    suspend fun setPins(rows: List<WalletRow>, favorites: Map<String, Boolean>): Boolean =
+        attempt("置顶保存失败，原有顺序未变更。") { store.setPins(rows, favorites) }
+
+    suspend fun removeRow(id: String): Boolean =
+        attempt("删除失败，请稍后重试。") { store.remove(id) }
+
+    suspend fun fileLength(id:String):Long=session.withVault { db,_ -> requireNotNull(db.wallet().file(id)).length }
+    suspend fun fileBlock(id:String,seq:Int):ByteArray?=session.withVault { db,_ -> db.wallet().block(id,seq) }
+    private val transientAad = "localvault/v2/external-picker".toByteArray()
+    internal suspend fun sealPending(text:String):ByteArray=session.withVault { _,key ->
+        val bytes=text.toByteArray()
+        try { com.localvault.data.security.AesGcm().encrypt(key,bytes,transientAad) } finally { bytes.fill(0) }
+    }
+    internal suspend fun openPending(bytes:ByteArray):String=session.withVault { _,key ->
+        val clear=com.localvault.data.security.AesGcm().decrypt(key,bytes,transientAad)
+        try { clear.toString(Charsets.UTF_8) } finally { clear.fill(0) }
+    }
+
+    suspend fun storeFile(id: String, input: InputStream): Boolean =
+        attempt("附件保存失败，请检查空间和文件大小（单个不超过 256 MiB）。") { store.store(id, input) }
+
+    suspend fun readFile(id: String, out: OutputStream): Boolean =
+        attempt("附件读取失败。") { store.read(id, out) }
+
+    suspend fun discardFile(id: String) {
+        attempt("附件暂未清理，下次解锁时将重新处理。") { store.discard(id) }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val page = session.state.flatMapLatest { state ->
@@ -120,8 +184,8 @@ class VaultContentViewModel @Inject constructor(
 
     suspend fun readDraft() = repository.readDraft()
 
-    suspend fun keepDraft(entry: VaultEntry): Boolean = try {
-        repository.writeDraft(entry)
+    suspend fun keepDraft(entry: VaultEntry, metadata: WalletRow? = null): Boolean = try {
+        repository.writeDraft(entry, metadata)
         feedback.success()
         confirm("草稿已保留")
         true
@@ -135,8 +199,8 @@ class VaultContentViewModel @Inject constructor(
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { false }
 
-    suspend fun save(entry: VaultEntry, finishDraft: Boolean): Boolean = try {
-        repository.save(entry, finishDraft)
+    suspend fun save(entry: VaultEntry, finishDraft: Boolean, metadata: WalletRow? = null): Boolean = try {
+        repository.save(entry, finishDraft, metadata)
         if (finishDraft) {
             val term = search.value.trim()
             if (!matchesEntrySearch(entry.title, entry.username, entry.website, term)) search.value = ""
@@ -183,6 +247,12 @@ class VaultContentViewModel @Inject constructor(
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { report("振动反馈设置保存失败，请重试。") }
     }
+    fun screenCapture(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && gateClosed()) return@launch
+        try { preferences.setScreenCapture(enabled) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { report("截屏和录屏设置保存失败，仍使用之前的设置。") }
+    }
     fun theme(value: ThemeMode) = viewModelScope.launch {
         try { preferences.setTheme(value) }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -215,7 +285,18 @@ class VaultContentViewModel @Inject constructor(
     finally { old.fill('\u0000'); new.fill('\u0000') }
 
     suspend fun prepareExport(passphrase: CharArray): Boolean = try {
-        pendingExport = backup.snapshot(passphrase)
+        pendingExport?.file?.delete()
+        pendingExport = null
+        var target: File? = null
+        try {
+            pendingExport = withContext(Dispatchers.IO) {
+                val file = File.createTempFile("vault-", ".encrypted", context.cacheDir)
+                target = file
+                val revision = file.outputStream().buffered().use { backup.write(it, passphrase) }
+                PendingExport(file, revision)
+            }
+            target = null
+        } finally { target?.delete() }
         true
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { false }
@@ -224,7 +305,10 @@ class VaultContentViewModel @Inject constructor(
     fun writeExport(uri: Uri?) {
         val bytes = pendingExport
         pendingExport = null
-        if (uri == null) return
+        if (uri == null) {
+            bytes?.file?.delete()
+            return
+        }
         if (bytes == null) {
             report("导出已中断，请重新导出。刚选择的文件可能为空。")
             return
@@ -232,14 +316,22 @@ class VaultContentViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes.bytes) }
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { output ->
+                        bytes.file.inputStream().use { input -> input.copyTo(output, 64 * 1024) }
+                    }
                 }
                 preferences.recordBackup(bytes.revision)
                 feedback.success()
                 confirm("加密备份已保存。请妥善保管独立备份口令。", extended = true)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { report("文件写入失败，目标文件可能不完整，请重新导出。") }
+            finally { bytes.file.delete() }
         }
+    }
+
+    override fun onCleared() {
+        pendingExport?.file?.delete()
+        super.onCleared()
     }
 
     fun queueImport(uri: Uri?, verify: Boolean = false) { verifyOnly = verify; mutableImportUri.value = uri }
@@ -247,20 +339,11 @@ class VaultContentViewModel @Inject constructor(
         val verify = verifyOnly
         val uri = mutableImportUri.value ?: run { passphrase.fill('\u0000'); return false }
         return try {
-            val bytes = withContext(Dispatchers.IO) {
-                requireNotNull(context.contentResolver.openInputStream(uri)).use {
-                    val buffer = java.io.ByteArrayOutputStream()
-                    val chunk = ByteArray(8192)
-                    while (true) {
-                        val count = it.read(chunk)
-                        if (count < 0) break
-                        require(buffer.size() + count <= BackupRepository.MAX_FILE_SIZE)
-                        buffer.write(chunk, 0, count)
-                    }
-                    buffer.toByteArray()
+            val count = withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openInputStream(uri)).buffered().use {
+                    backup.read(it, passphrase, if (verify) null else overwrite)
                 }
             }
-            val count = if (verify) backup.verify(bytes, passphrase) else backup.import(bytes, passphrase, overwrite)
             mutableImportUri.value = null
             val result = if (verify) "备份校验通过，共 $count 条记录。当前密码库未改动。" else "已导入 $count 条记录"
             confirm(result, extended = true)
@@ -271,3 +354,4 @@ class VaultContentViewModel @Inject constructor(
         } finally { passphrase.fill('\u0000') }
     }
 }
+

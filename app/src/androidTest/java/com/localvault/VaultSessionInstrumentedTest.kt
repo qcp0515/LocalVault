@@ -6,7 +6,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.localvault.data.backup.BackupCipher
 import com.localvault.data.backup.BackupRepository
+import com.localvault.data.autofill.FillAccounts
+import com.localvault.data.autofill.FillTarget
 import com.localvault.data.local.VaultDatabaseFactory
+import com.localvault.data.local.WalletRow
+import com.localvault.data.local.AppLink
+import com.localvault.data.repository.WalletStore
+import java.io.ByteArrayOutputStream
 import com.localvault.data.repository.EncryptedVaultRepository
 import com.localvault.data.security.*
 import com.localvault.domain.model.EntryCategory
@@ -22,6 +28,133 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class VaultSessionInstrumentedTest {
+    @Test fun devicePasswordsNeverAppearOrReleaseAfterPurposeChanges() = runBlocking {
+        val fixture = Fixture()
+        val secret = AesGcm.randomBytes(24)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fill = FillAccounts(context, fixture.session, FieldCipher(AesGcm()))
+        val pkg = context.packageName
+        val target = FillTarget(pkg, requireNotNull(fill.signer(pkg)), null)
+        val id = UUID.randomUUID().toString()
+        val another = UUID.randomUUID().toString()
+        val store = WalletStore(fixture.session)
+        fun metadata(purpose: String) = WalletRow("pass:$id", "pass",
+            """{"alias":"test alias","purpose":"$purpose","icon":"computer"}""")
+        try {
+            fixture.session.unlock("97531864".toCharArray(), create = true)
+            for (key in listOf(id, another)) {
+                VaultEntry(key, "test", "", secret.clone(), "", "", EntryCategory.APP, 1, 1).use {
+                    fixture.repository.save(it, metadata = if (key == id) metadata("学习") else null)
+                }
+            }
+            // Synthetic link to our own test process; no third-party app receives any test data.
+            fixture.session.withVault { db, _ -> db.entries().link(AppLink(id,pkg,target.signer)) }
+            val choice = fill.choices(target).single()
+            assertEquals(id, choice.id)
+            assertEquals("test alias", choice.alias)
+            val value = fill.credential(target,choice.id)
+            try { assertTrue(secret.contentEquals(value.second)) } finally { value.second.fill(0) }
+            // A matching icon does not confer fill permission. Check both discovery and release.
+            store.put(listOf(metadata("设备解锁")))
+            assertTrue(fill.choices(target).isEmpty())
+            try { fill.credential(target,id); fail("Device password was disclosed") }
+            catch (_: IllegalArgumentException) { }
+            store.put(listOf(metadata("学习")))
+            try { fill.credential(target,another); fail("Unlinked credential was disclosed") }
+            catch (_: IllegalArgumentException) { }
+            try { fill.choices(target.copy(signer="changed")); fail("Invalid signer was accepted") }
+            catch (_: IllegalArgumentException) { }
+        } finally {
+            secret.fill(0)
+            fixture.close()
+        }
+    }
+
+    @Test fun encryptedWalletArchiveIsAtomicAndPreservesDraftAttachments() = runBlocking {
+        val fixture = Fixture()
+        val session = fixture.session
+        val store = WalletStore(session)
+        val backup = fixture.backup
+        fun phrase() = "fixture encrypted export".toCharArray()
+        fun id() = UUID.randomUUID().toString()
+        val file = id()
+        val thumbnail = id()
+        val docId = id()
+        val passId = id()
+        val unused = id()
+        val files = """{"files":["$file","$thumbnail"],"title":"test fixture"}"""
+        val doc = WalletRow(docId, "doc", files)
+        val draft = doc.copy(id = "draft:doc")
+        val pass = WalletRow("pass:$passId", "pass", """{"alias":"research"}""")
+        val sub = WalletRow(id(), "sub", """{"account":"$passId","title":"quota"}""")
+        val unfinished = WalletRow("draft:sub", "sub", """{"title":""}""")
+        val data = ByteArray(1_600_021) { (it % 251).toByte() }
+        try {
+            session.unlock("97531864".toCharArray(), create = true)
+            VaultEntry(passId, "test", "", byteArrayOf(1), "", "", EntryCategory.APP, 1, 1).use {
+                fixture.repository.save(it, metadata = pass)
+            }
+            VaultEntry(id(), "", "", byteArrayOf(), "", "notes", EntryCategory.APP, 1, 1).use {
+                fixture.repository.writeDraft(it, WalletRow("draft:pass", "pass", """{"alias":"draft"}"""))
+            }
+            store.store(file, data.inputStream())
+            store.store(thumbnail, byteArrayOf(11).inputStream())
+            store.store(unused, byteArrayOf(12).inputStream())
+            store.put(listOf(draft, unfinished, sub))
+            session.lock()
+            session.unlock("97531864".toCharArray())
+            session.withVault { db, _ ->
+                assertNull(db.wallet().file(unused))
+                assertNull(db.wallet().block(unused, 0))
+                assertEquals(draft.id, db.wallet().file(file)?.owner)
+                assertEquals(draft.id, db.wallet().file(thumbnail)?.owner)
+            }
+            store.put(listOf(doc), clearDraft = true)
+            session.withVault { db, _ ->
+                assertNull(db.wallet().get(draft.id))
+                assertEquals(doc.id, db.wallet().file(file)?.owner)
+                assertEquals(unfinished, db.wallet().get(unfinished.id))
+                db.entries().link(AppLink(passId, "test.package", "synthetic"))
+            }
+            val output = ByteArrayOutputStream()
+            backup.write(output, phrase())
+            val archive = output.toByteArray()
+            assertTrue(archive.size > BackupRepository.MAX_FILE_SIZE)
+            assertEquals(5, backup.read(archive.inputStream(), phrase(), null))
+            store.remove(docId)
+            fixture.repository.delete(passId)
+            fixture.repository.clearDraft()
+            store.remove(sub.id)
+            store.remove(unfinished.id)
+            try {
+                backup.read(archive.inputStream(0, archive.size - 2), phrase(), true)
+                fail("Truncated archive accepted")
+            } catch (_: java.io.EOFException) { }
+            session.withVault { db, _ ->
+                assertNull(db.entries().get(passId))
+                assertNull(db.entries().readDraft())
+                assertNull(db.wallet().get(docId))
+                assertNull(db.wallet().file(file))
+            }
+            assertEquals(5, backup.read(archive.inputStream(), phrase(), false))
+            assertEquals(0, backup.read(archive.inputStream(), phrase(), false))
+            session.withVault { db, _ ->
+                assertEquals(doc, db.wallet().get(docId))
+                assertEquals(pass, db.wallet().get(pass.id))
+                assertEquals(sub, db.wallet().get(sub.id))
+                assertEquals(unfinished, db.wallet().get(unfinished.id))
+                assertNotNull(db.wallet().get("draft:pass"))
+                assertNotNull(db.entries().readDraft())
+                assertNull(db.entries().linkFor(passId))
+            }
+            val restored = ByteArrayOutputStream()
+            store.read(file, restored)
+            assertArrayEquals(data, restored.toByteArray())
+            val legacy = backup.export(phrase())
+            assertEquals(1, backup.read(legacy.inputStream(), phrase(), null))
+        } finally { fixture.close() }
+    }
+
     @Test fun repositoryLockAndPortableBackupRoundTrip() = runBlocking {
         val fixture = Fixture()
         try {

@@ -30,6 +30,9 @@ class VaultDatabaseFactory @Inject constructor(
             db.openHelper.writableDatabase.query("SELECT count(*) FROM sqlite_master").use {
                 check(it.moveToFirst())
             }
+            // The factory runs under the session mutex, before access to this generation.
+            // Only unfinished picker imports lack an owner. Saved drafts own their files.
+            if (!pickerInFlight) db.openHelper.writableDatabase.execSQL("DELETE FROM attachments WHERE owner IS NULL")
             return OpenDatabase(db, passphrase)
         } catch (failure: Throwable) {
             try { db?.close() } finally { passphrase.fill(0) }
@@ -55,3 +58,7 @@ class VaultDatabaseFactory @Inject constructor(
         }
     }
 }
+
+// Only in-memory. A process restart always sweeps unclaimed encrypted blocks.
+@Volatile internal var pickerInFlight = false
+

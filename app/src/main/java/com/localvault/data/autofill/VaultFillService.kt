@@ -94,7 +94,7 @@ class VaultFillService : AutofillService() {
                     val auth = PendingIntent.getActivity(this@VaultFillService, 0, intent,
                         PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
                     val label = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-                        setTextViewText(android.R.id.text1, "从本地密码库填写")
+                        setTextViewText(android.R.id.text1, "从密码证件夹填写")
                     }
                     val locked = Dataset.Builder(label)
                     form.user?.let { locked.setValue(it, null) }

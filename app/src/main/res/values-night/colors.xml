@@ -1,0 +1,7 @@
+<resources>
+    <color name="vault_surface">#000000</color>
+    <color name="vault_privacy">#121E31</color>
+    <color name="vault_pocket">#275996</color>
+    <color name="vault_card">#C4D9F9</color>
+    <bool name="light_window">false</bool>
+</resources>

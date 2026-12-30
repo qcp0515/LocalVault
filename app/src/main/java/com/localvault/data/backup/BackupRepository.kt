@@ -4,6 +4,7 @@ import android.util.Base64
 import com.localvault.data.local.BackupChange
 import androidx.room.withTransaction
 import com.localvault.data.local.EntryEntity
+import com.localvault.data.local.checkedFiles
 import com.localvault.data.security.FieldCipher
 import com.localvault.data.security.PinKdf
 import com.localvault.data.security.VaultSession
@@ -12,6 +13,10 @@ import com.localvault.domain.security.VaultState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.PushbackInputStream
 import javax.inject.Inject
 
 class BackupSnapshot(val bytes: ByteArray, val revision: Long)
@@ -21,6 +26,34 @@ class BackupRepository @Inject constructor(
     private val fields: FieldCipher,
     private val cipher: BackupCipher,
 ) {
+    private val archive = WalletArchive(session, fields)
+
+    suspend fun write(output: OutputStream, passphrase: CharArray): Long =
+        archive.write(output, passphrase)
+
+    /** Pass null to verify. Only the legacy JSON reader buffers a bounded file. */
+    suspend fun read(input: InputStream, passphrase: CharArray, overwrite: Boolean?): Int {
+        try {
+            val source = PushbackInputStream(input, 1)
+            val first = source.read()
+            require(first >= 0)
+            source.unread(first)
+            if (first == BackupStream.header.first().toInt()) {
+                return archive.read(source, passphrase, overwrite)
+            }
+            val json = ByteArrayOutputStream()
+            val bytes = ByteArray(8192)
+            while (true) {
+                val size = source.read(bytes)
+                if (size < 0) break
+                require(size > 0 && json.size() + size <= MAX_FILE_SIZE)
+                json.write(bytes, 0, size)
+            }
+            return process(json.toByteArray(), passphrase, overwrite)
+        } finally { passphrase.fill('\u0000') }
+    }
+
+    /** Compatibility fixture for v1 imports. Production exports use write(). */
     suspend fun export(passphrase: CharArray): ByteArray = snapshot(passphrase).bytes
 
     suspend fun snapshot(passphrase: CharArray): BackupSnapshot {
@@ -102,12 +135,22 @@ class BackupRepository @Inject constructor(
                 val generation = (session.state.value as VaultState.Unlocked).generation
                 db.withTransaction {
                     var count = 0
-                    var payloadLength = 0L
-                rows.forEach { row ->
+                    rows.forEach { row ->
                         session.requireGeneration(generation)
                         if (overwrite || db.entries().get(row.id) == null) {
                             db.entries().unlink(row.id)
                             db.entries().save(row)
+                            // A v1 overwrite restores one category. Keep unrelated v2 metadata,
+                            // especially the device-only purpose that protects autofill.
+                            if (overwrite) db.wallet().get("pass:${row.id}")?.let { metadata ->
+                                val extras = JSONObject(metadata.content)
+                                if (extras.has("categories")) {
+                                    extras.remove("categories")
+                                    val updated = metadata.copy(content = extras.toString())
+                                    updated.checkedFiles()
+                                    db.wallet().save(updated)
+                                }
+                            }
                             db.entries().mark(BackupChange(row.id))
                             count++
                         }

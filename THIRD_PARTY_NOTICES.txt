@@ -1,4 +1,16 @@
-Third-party notices for LocalVault 1.4.0
+Third-party notices for LocalVault 2.0.0
+
+Offline service icons are included for identification. Product names,
+trademarks, emblems and logos remain the property of their respective
+owners. The MIT license for the project code does not grant rights to
+those marks. The source inventory is at
+https://github.com/qcp0515/LocalVault/blob/v2.0.0/app/src/main/assets/Brand-sources.md
+
+See app/src/main/assets/ for the licenses and disclaimers accompanying
+Simple Icons, SVG Logos and Dashboard Icons. The Android robot is
+reproduced or modified from work created and shared by Google and used
+according to terms described in the Creative Commons 3.0 Attribution
+License (https://creativecommons.org/licenses/by/3.0/).
 
 AndroidLiquidGlass (Backdrop), Copyright 2025 Kyant, Apache License 2.0.
 The navigation lens adapts the rounded rectangle refraction shader from

@@ -10,14 +10,22 @@ import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -50,6 +58,7 @@ class FillActivity : FragmentActivity() {
         setResult(RESULT_CANCELED)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        enableEdgeToEdge()
         val pkg = intent.getStringExtra("pkg") ?: return finish()
         val signer = intent.getStringExtra("signer") ?: return finish()
         val target = FillTarget(pkg, signer, intent.getStringExtra("host"))
@@ -65,29 +74,56 @@ class FillActivity : FragmentActivity() {
             VaultTheme(prefs.theme, prefs.accent) {
                 if (resumed) HapticHost(gate.feedback)
                 Surface(Modifier.fillMaxSize()) {
-                    if (resumed) Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-                        Text("填入 " + (target.host ?: pkg), style = MaterialTheme.typography.titleMedium)
+                    if (resumed) Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 18.dp)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp),verticalAlignment = Alignment.CenterVertically) {
+                            Text("自动填充",Modifier.weight(1f),fontSize = 25.sp,fontWeight = FontWeight.Bold)
+                            TextButton({ finish() }, enabled = !delivering) { Text("取消",fontSize=16.sp) }
+                        }
+                        SubGroup {
+                            Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                if (target.host == null) ServiceLogo(pkg,"pkg:$pkg",Modifier.size(36.dp))
+                                else CompositionLocalProvider(LocalContentColor provides subBlue) {
+                                    VaultIcon(Glyph.WEB,modifier=Modifier.size(28.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(if(target.host==null) "接收应用" else "接收网站",fontSize=13.sp,color=subDim)
+                                    Text(target.host?.let { "https://$it" } ?: pkg,fontWeight=FontWeight.SemiBold)
+                                }
+                            }
+                        }
                         if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
                         val active = state as? VaultState.Unlocked
                         if (active == null) {
-                            if (ui.needsSetup) Text("请先打开本地密码库，创建 PIN 并保存账号。")
+                            if (ui.needsSetup) Text("请先打开密码证件夹，创建 PIN 并保存账号。",Modifier.padding(vertical=18.dp))
                             else LockPage(ui, opening || ui.busy, enabled, auth, gate) {
                                 auth.authenticate(this@FillActivity, false, onUnlocked = gate.feedback::biometricUnlocked) { message = it }
                             }
                         } else key(active.generation) {
                             var choices by remember { mutableStateOf<List<AccountChoice>?>(null) }
+                            var reveal by remember { mutableStateOf(false) }
                             LaunchedEffect(target) {
-                                try { choices = accounts.choices(target) }
+                                try { choices = accounts.choices(target).filter { passwordId != null || it.username.isNotBlank() } }
                                 catch (cancelled: CancellationException) { throw cancelled }
                                 catch (_: Exception) { message = "无法确认来源或读取账号。"; choices = emptyList() }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment = Alignment.CenterVertically) {
+                                Text("选择账号",Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=18.sp)
+                                IconButton({reveal=!reveal}) {
+                                    CompositionLocalProvider(LocalContentColor provides subBlue) {
+                                        VaultIcon(if(reveal)Glyph.HIDE else Glyph.EYE,if(reveal)"隐藏账号" else "显示账号")
+                                    }
+                                }
                             }
                             if (choices == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                             else if (choices!!.isEmpty()) {
                                 Text(if (target.host == null) "没有已关联的账号。可在条目详情中关联此应用。"
                                     else "没有匹配此域名的账号。请检查条目中保存的网址。", Modifier.padding(vertical = 16.dp))
-                            } else LazyColumn(Modifier.weight(1f, fill = false)) {
+                            } else LazyColumn(Modifier.weight(1f, fill = false),verticalArrangement=Arrangement.spacedBy(9.dp),
+                                contentPadding=PaddingValues(bottom=16.dp)) {
                                 items(choices.orEmpty(), key = { it.id }) { choice ->
-                                    TextButton(enabled = !delivering, onClick = {
+                                    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(subPanel)
+                                        .clickable(enabled = !delivering, onClick = {
                                         delivering = true
                                         lifecycleScope.launch {
                                             try {
@@ -97,7 +133,7 @@ class FillActivity : FragmentActivity() {
                                                     session.requireGeneration(active.generation)
                                                     val dataset = Dataset.Builder(RemoteViews(packageName, android.R.layout.simple_list_item_1)
                                                         .apply { setTextViewText(android.R.id.text1, choice.title) })
-                                                    userId?.let { dataset.setValue(it, AutofillValue.forText(user)) }
+                                                    if(user.isNotBlank()) userId?.let { dataset.setValue(it, AutofillValue.forText(user)) }
                                                     passwordId?.let { dataset.setValue(it, AutofillValue.forText(secret.toString(Charsets.UTF_8))) }
                                                     setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset.build()))
                                                     finish()
@@ -106,13 +142,23 @@ class FillActivity : FragmentActivity() {
                                             catch (_: Exception) { message = "填写已中止，请重新选择账号。" }
                                             finally { delivering = false }
                                         }
-                                    }) { Column(Modifier.fillMaxWidth().padding(8.dp)) {
-                                        Text(choice.title, style = MaterialTheme.typography.titleMedium)
-                                        Text(choice.username)
-                                    } }
+                                    }).padding(16.dp), verticalAlignment=Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(listOf(choice.title,choice.alias).filter(String::isNotBlank).joinToString(" · "),
+                                                fontWeight=FontWeight.SemiBold, maxLines=2,overflow=TextOverflow.Ellipsis)
+                                            if (choice.username.isNotEmpty()) {
+                                                val shown=when {
+                                                    reveal -> choice.username
+                                                    choice.username.length<=3 -> "•••"
+                                                    else -> choice.username.take(2)+"•••"+choice.username.takeLast(1)
+                                                }
+                                                Text(shown,color=subDim,fontSize=14.sp)
+                                            }
+                                        }
+                                        Text("›",color=subDim,fontSize=23.sp)
+                                    }
                                 }
                             }
-                            TextButton(onClick = { finish() }) { Text("取消") }
                         }
                     }
                 }

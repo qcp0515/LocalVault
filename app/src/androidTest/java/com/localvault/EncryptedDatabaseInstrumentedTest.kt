@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import org.json.JSONObject
 import com.localvault.data.local.EntryEntity
 import com.localvault.data.local.VaultDatabaseFactory
 import com.localvault.data.security.AesGcm
@@ -18,6 +22,70 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class EncryptedDatabaseInstrumentedTest {
+    @Test fun opensFrozenV3SchemaWithoutLosingEntriesDraftsOrLinks() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val target = instrumentation.targetContext
+        val directory = File(target.cacheDir, "schema-${UUID.randomUUID()}").apply { mkdirs() }
+        val isolated = object : ContextWrapper(target) {
+            override fun getApplicationContext(): Context = this
+            override fun getDatabasePath(name: String) = File(directory, name)
+        }
+        val schema = instrumentation.context.assets.open("com.localvault.data.local.VaultDatabase/3.json")
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        val callback = object : SupportSQLiteOpenHelper.Callback(3) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                val tables = schema.getJSONArray("entities")
+                for (i in 0 until tables.length()) {
+                    val table = tables.getJSONObject(i)
+                    fun create(raw: JSONObject) {
+                        db.execSQL(raw.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+                    }
+                    create(table)
+                    val indices = table.optJSONArray("indices") ?: continue
+                    for (j in 0 until indices.length()) create(indices.getJSONObject(j))
+                }
+                val setup = schema.getJSONArray("setupQueries")
+                for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            }
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                error("Expected an empty isolated fixture")
+        }
+        val key = AesGcm.randomBytes(32)
+        val fieldKey = AesGcm.randomBytes(32)
+        val phrase = VaultDatabaseFactory.encodePassphrase(key)
+        val cipher = FieldCipher(AesGcm())
+        val id = UUID.randomUUID().toString()
+        val secret = byteArrayOf(7, 8, 9)
+        try {
+            System.loadLibrary("sqlcipher")
+            val config = SupportSQLiteOpenHelper.Configuration.builder(isolated)
+                .name(VaultDatabaseFactory.NAME).callback(callback).build()
+            SupportOpenHelperFactory(phrase).create(config).use {
+                val db = it.writableDatabase
+                db.execSQL("INSERT INTO entries VALUES(?, 'synthetic', '', ?, '', '', 'BANK_CARD', 1, 2, 1)",
+                    arrayOf(id, cipher.encrypt(fieldKey, id, secret)))
+                db.execSQL("INSERT INTO entry_draft SELECT 1, * FROM entries")
+                db.execSQL("INSERT INTO app_links VALUES(?, 'example.test', 'signer')", arrayOf(id))
+            }
+            VaultDatabaseFactory(isolated).open(key).use {
+                val dao = it.database.entries()
+                val row = requireNotNull(dao.get(id))
+                assertEquals("BANK_CARD", row.category)
+                assertTrue(row.favorite)
+                assertArrayEquals(secret, cipher.decrypt(fieldKey, id, row.passwordCiphertext))
+                assertEquals(id, dao.readDraft()?.entry?.id)
+                assertEquals("example.test", dao.linkFor(id)?.packageName)
+                assertEquals("example.test", dao.summaries(null).first().single().appPackage)
+                assertTrue(it.database.wallet().observe().first().isEmpty())
+            }
+        } finally {
+            key.fill(0)
+            fieldKey.fill(0)
+            phrase.fill(0)
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun encryptedFileRejectsWrongKeyAndDaoKeepsPasswordEncrypted() = runBlocking {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(target.cacheDir, "test-vault-${UUID.randomUUID()}").apply { mkdirs() }

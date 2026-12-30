@@ -8,92 +8,95 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// The icon animation is separate from magnification. The lens samples these same pixels.
+// The lens samples these monochrome pixels. Holes reveal the actual glass beneath.
 @Composable
-internal fun TabGlyph(glyph: Glyph, progress: () -> Float) {
+internal fun TabGlyph(glyph: Glyph, modifier: Modifier = Modifier.size(25.dp), progress: () -> Float) {
     val ink = LocalContentColor.current
-    val outline = remember(glyph) {
-        when (glyph) {
-            Glyph.SETTINGS -> gearPath()
-            Glyph.SPARK -> Path().apply {
-                moveTo(10f, 3f)
-                quadraticTo(11f, 11f, 19f, 12f)
-                quadraticTo(11f, 13f, 10f, 21f)
-                quadraticTo(9f, 13f, 1f, 12f)
-                quadraticTo(9f, 11f, 10f, 3f)
-                close()
-            }
-            else -> null
-        }
-    }
-    Canvas(Modifier.size(22.dp)) {
-        val t = progress()
-        val wave = sin(PI * t).toFloat()
-        val stroke = Stroke(1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        scale(size.width / 24f, pivot = Offset.Zero) {
+    val shape = remember(glyph) {
+        Path().apply {
+            fillType = PathFillType.EvenOdd
             when (glyph) {
                 Glyph.VAULT -> {
-                    drawRoundRect(ink, Offset(2.5f, 3.5f), Size(19f, 17f), CornerRadius(4f), style = stroke)
-                    drawLine(ink, Offset(2.5f, 10f), Offset(2.5f, 14f), 3.5f, StrokeCap.Round)
-                    val hub = Offset(12.5f, 12f)
-                    drawCircle(ink, 4.8f, hub, style = stroke)
-                    rotate(-102f * wave * (1f - 1.4f * t), pivot = hub) {
-                        drawLine(ink, hub - Offset(0f, 2f), hub + Offset(0f, 2f), 2f, StrokeCap.Round)
-                    }
+                    moveTo(1f, 17f)
+                    lineTo(9.1f, 8.9f)
+                    cubicTo(8.5f, 4f, 11.8f, .9f, 16.1f, .9f)
+                    cubicTo(20.1f, .9f, 23.3f, 4f, 23.3f, 8f)
+                    cubicTo(23.3f, 12.5f, 19.7f, 15.5f, 15.3f, 15.1f)
+                    lineTo(12.1f, 18.3f)
+                    lineTo(9f, 18.3f)
+                    lineTo(9f, 21f)
+                    lineTo(6.4f, 21f)
+                    lineTo(6.4f, 23f)
+                    lineTo(1f, 23f)
+                    close()
+                    addOval(Rect(15.4f, 4.5f, 19.5f, 8.6f))
                 }
-                Glyph.SPARK -> {
-                    val hub = Offset(10f, 12f)
-                    val flash = sin(PI * (t * 1.55f).coerceAtMost(1f)).toFloat()
-                    rotate(12f * flash, pivot = hub) {
-                        scale(1f + .15f * flash, pivot = hub) { drawPath(checkNotNull(outline), ink, style = stroke) }
-                    }
-                    val star = Offset(19.5f, 4.5f)
-                    val twinkle = sin(PI * ((t - .25f) / .75f).coerceIn(0f, 1f)).toFloat()
-                    scale(1f + .45f * twinkle, pivot = star) {
-                        rotate(90f * t, pivot = star) {
-                            drawLine(ink, star - Offset(2f, 0f), star + Offset(2f, 0f), 1.8f, StrokeCap.Round)
-                            drawLine(ink, star - Offset(0f, 2f), star + Offset(0f, 2f), 1.8f, StrokeCap.Round)
-                        }
-                    }
+                Glyph.CARD -> {
+                    addRoundRect(RoundRect(Rect(.3f, 3.1f, 23.7f, 20.9f), CornerRadius(3.2f)))
+                    addOval(Rect(4.9f, 6.2f, 10.5f, 11.8f))
+                    moveTo(3.1f, 17.5f)
+                    cubicTo(3.1f, 11.6f, 12.3f, 11.6f, 12.3f, 17.5f)
+                    close()
+                    addRoundRect(RoundRect(Rect(13.8f, 8.5f, 21f, 10.4f), CornerRadius(.6f)))
+                    addRoundRect(RoundRect(Rect(13.8f, 12.7f, 19.2f, 14.6f), CornerRadius(.6f)))
                 }
                 Glyph.SETTINGS -> {
-                    val hub = Offset(12f, 12f)
+                    repeat(8) { tooth ->
+                        fun point(degrees: Double, radius: Float): Offset {
+                            val angle = (tooth * 45 + degrees) * PI / 180.0
+                            return Offset(12f + radius * cos(angle).toFloat(), 12f + radius * sin(angle).toFloat())
+                        }
+                        val root = point(-15.0, 9.1f)
+                        if (tooth == 0) moveTo(root.x, root.y) else lineTo(root.x, root.y)
+                        val start = point(-9.0, 11.6f)
+                        val end = point(9.0, 11.6f)
+                        val base = point(15.0, 9.1f)
+                        lineTo(start.x, start.y)
+                        lineTo(end.x, end.y)
+                        lineTo(base.x, base.y)
+                    }
+                    close()
+                    addOval(Rect(7.7f, 7.7f, 16.3f, 16.3f))
+                }
+                else -> Unit
+            }
+        }
+    }
+    Canvas(modifier) {
+        val t = progress()
+        val wave = sin(PI * t).toFloat()
+        val kick = wave * (1f - 1.4f * t)
+        val hub = Offset(12f, 12f)
+        scale(size.width / 24f, pivot = Offset.Zero) {
+            when (glyph) {
+                Glyph.VAULT -> rotate(-41f * kick, pivot = Offset(16f, 8f)) { drawPath(shape, ink) }
+                Glyph.CARD -> rotate(-16f * kick, hub) {
+                    translate(0f, -3f * kick) { drawPath(shape, ink) }
+                }
+                Glyph.BOX -> {
+                    drawRoundRect(ink, Offset(5f, .8f - 3.6f * kick), Size(14f, 1.7f), CornerRadius(1f))
+                    drawRoundRect(ink, Offset(2.8f, 4.1f - 1.4f * kick), Size(18.4f, 1.9f), CornerRadius(1f))
+                    drawRoundRect(ink, Offset(.4f, 7.7f + 1.1f * kick), Size(23.2f, 14.6f), CornerRadius(3.7f))
+                }
+                Glyph.SETTINGS -> {
                     val turn = 1f - (1f - t) * (1f - t) * cos(PI * t).toFloat()
-                    rotate(90f * turn, pivot = hub) { drawPath(checkNotNull(outline), ink, style = stroke) }
-                    drawCircle(ink, 3.3f, hub, style = stroke)
+                    rotate(90f * turn, pivot = hub) { drawPath(shape, ink) }
                 }
                 else -> error("Missing tab icon for $glyph")
             }
         }
     }
-}
-
-private fun gearPath() = Path().apply {
-    repeat(8) { tooth ->
-        fun point(degrees: Double, radius: Float): Offset {
-            val angle = (tooth * 45 + degrees) * PI / 180.0
-            return Offset(12f + radius * cos(angle).toFloat(), 12f + radius * sin(angle).toFloat())
-        }
-        val root = point(-13.0, 8f)
-        if (tooth == 0) moveTo(root.x, root.y) else lineTo(root.x, root.y)
-        val start = point(-8.0, 10f)
-        val end = point(8.0, 10f)
-        val base = point(13.0, 8f)
-        lineTo(start.x, start.y)
-        lineTo(end.x, end.y)
-        lineTo(base.x, base.y)
-    }
-    close()
 }
