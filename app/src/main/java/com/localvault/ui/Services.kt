@@ -238,7 +238,14 @@ internal fun IconLibrary(close:()->Unit, title:String="", icon:String="", appsOn
     SubSheet(if (appsOnly) "本机应用" else "图标库",close,cancel=if (appsOnly) "取消" else "关闭",
         instant=returning,finishOnOk=pick!=null,ok=ok,done=if(pick==null)"添加" else if(initial)"完成" else "自动") {
         val finish = LocalSheetFinish.current
-        if (!initial) SubGroup { SubInput("",query,if(apps)"搜索应用或包名" else "搜索名称或别名"){query=it} }
+        if (!initial) SubGroup {
+            SubInput("",query,if(apps)"搜索应用或包名" else "搜索名称或别名") {
+                if (query != it) {
+                    query = it
+                    listState.requestScrollToItem(0)
+                }
+            }
+        }
         if (!appsOnly) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement=Arrangement.SpaceBetween) {
             @Composable fun Tab(label:String, active:Boolean, action:()->Unit) {

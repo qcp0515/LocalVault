@@ -12,9 +12,14 @@ internal enum class BillingUnit(val label: String) {
 }
 
 internal enum class Renewal(val label: String) {
-    AUTO("自动续订"), STOP("到期不续"), TRIAL("试用后转付费"), FREE("试用后停止"), ENDED("已过期");
+    AUTO("自动续费"), MANUAL("手动续费"), STOP("到期不续"), TRIAL("试用后转付费"), FREE("试用后停止"),
+    PAUSED("已暂停"), ENDED("已过期");
     val recurring get() = this == AUTO || this == TRIAL
     val trial get() = this == TRIAL || this == FREE
+}
+
+internal enum class MonthRule(val label: String) {
+    FIXED("短月取月底，之后恢复"), END("每月最后一天"), CLAMP("沿用调整日")
 }
 
 internal data class Quota(val total: BigDecimal, val used: BigDecimal) {
@@ -38,6 +43,7 @@ internal data class Schedule(
     val renewal: Renewal,
     val due: LocalDate?,
     val anchorDay: Int = due?.dayOfMonth ?: 1,
+    val monthRule: MonthRule = MonthRule.FIXED,
 ) {
     init {
         require(interval in 1..9999 && anchorDay in 1..31)
@@ -45,7 +51,7 @@ internal data class Schedule(
     }
 
     val recurring get() = unit.timed && renewal.recurring
-    val active get() = unit.timed && renewal != Renewal.ENDED
+    val active get() = unit.timed && renewal != Renewal.ENDED && renewal != Renewal.PAUSED
     private val months get() = unit == BillingUnit.MONTH || unit == BillingUnit.YEAR
     private val step get() = interval.toLong() * when (unit) {
         BillingUnit.YEAR -> 12
@@ -58,7 +64,18 @@ internal data class Schedule(
         if (index == 0L) return start
         if (!months) return start.plusDays(step * index)
         val ym = YearMonth.from(start).plusMonths(step * index)
-        return ym.atDay(minOf(anchorDay, ym.lengthOfMonth()))
+        if (monthRule == MonthRule.END) return ym.atEndOfMonth()
+        var day = anchorDay
+        if (monthRule == MonthRule.CLAMP) {
+            // A Gregorian cycle repeats after 4800 months, even for a large stride.
+            day = minOf(day, start.dayOfMonth)
+            var i = 1L
+            while (day > 28 && i <= minOf(index, 4800L)) {
+                day = minOf(day, YearMonth.from(start).plusMonths(i * step).lengthOfMonth())
+                i++
+            }
+        }
+        return ym.atDay(minOf(day, ym.lengthOfMonth()))
     }
 
     fun advance(): LocalDate {
@@ -81,6 +98,12 @@ internal data class Schedule(
         val start = firstIndex(month.atDay(1))
         val end = firstIndex(month.plusMonths(1).atDay(1))
         return (start until end).map(::point)
+    }
+
+    fun countThrough(day: LocalDate): Int = when {
+        !active || requireNotNull(due) > day -> 0
+        renewal != Renewal.AUTO -> 1
+        else -> firstIndex(day.plusDays(1)).toInt()
     }
 
     fun upcoming(today: LocalDate): LocalDate? = when {

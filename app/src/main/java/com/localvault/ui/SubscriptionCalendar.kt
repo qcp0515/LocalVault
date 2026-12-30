@@ -24,7 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.localvault.data.local.WalletRow
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
+import com.localvault.ui.theme.ContinuousCorners
+import androidx.compose.ui.text.style.TextAlign
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -41,6 +42,16 @@ internal class CalendarNavigation(
     var page by mutableIntStateOf(page)
         private set
     var day by mutableIntStateOf(day)
+
+    val month get() = if (page < 0) YearMonth.now() else monthAt(page)
+    var openStats by mutableStateOf(false)
+    var request by mutableIntStateOf(0)
+        private set
+    fun goTo(date: LocalDate, select: Boolean = true) {
+        request++
+        visible = true
+        show(YearMonth.from(date).page,if (select) date.dayOfMonth else 0)
+    }
 
     fun toggle() {
         // The vault may have remained open across the end of a month.
@@ -80,46 +91,64 @@ internal fun SubDateButton(label: String, glyph: String, onTap: () -> Unit) {
 private fun SubCalendarDay(
     date: LocalDate, today: LocalDate, selected: Boolean, events: List<SubEvent>, tap: () -> Unit,
 ) {
-    val fill by animateColorAsState(if (selected) Color(0xFF0878ED) else Color.Transparent,label = "选中日期")
-    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = tap)
-        .heightIn(min = 49.dp).semantics { contentDescription = "${date.stamp()}，${events.size} 项"; this.selected = selected },
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.sizeIn(minWidth = 27.dp,minHeight = 27.dp).background(fill,CircleShape)
-            .then(if (today == date && !selected) Modifier.border(1.dp,subBlue,CircleShape) else Modifier),
-            contentAlignment = Alignment.Center) {
-            Text(date.dayOfMonth.toString(),color = when {
-                selected -> Color.White
-                today == date -> subBlue
-                else -> MaterialTheme.colorScheme.onSurface
-            },fontSize = 16.sp,fontWeight = if (selected || today == date) FontWeight.Bold else FontWeight.Normal)
-        }
-        Row(Modifier.height(20.dp),horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            events.take(if (events.size > 2) 1 else 2).forEach { event ->
-                ServiceLogo(event.sub.title,event.sub.icon,Modifier.size(16.dp))
+    val blue = subBlue
+    val todayCell = today == date
+    val text = date.dayOfMonth.toString()
+    val shape = ContinuousCorners(14.dp)
+    val tint by animateColorAsState(if (selected) blue.copy(alpha=.16f) else Color.Transparent,label="选中日期")
+    val label = when {
+        selected || todayCell -> blue
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Box(Modifier.fillMaxWidth().padding(1.dp).heightIn(min=50.dp).clip(shape).background(tint)
+        .then(if (selected || todayCell) Modifier.border(if(selected) 1.6.dp else 1.dp,blue,shape) else Modifier)
+        .clickable(remember { MutableInteractionSource() },indication=null,onClick=tap)
+        .clearAndSetSemantics {
+            contentDescription = date.stamp() + (if (todayCell) "，今天" else "") + "，${events.size} 项"
+            this.selected = selected
+            onClick { tap(); true }
+        },contentAlignment=Alignment.Center) {
+        if (events.isEmpty()) Text(text,color=label,fontSize=16.sp,fontWeight=if(selected||todayCell) FontWeight.Bold else FontWeight.Normal)
+        else {
+            val shown = if (events.size > 3) 2 else events.size
+            val size = when(shown) { 1 -> 32.dp; 2 -> 26.dp; else -> 23.dp }
+            val gap = if (shown == 2) 9.dp else 6.dp
+            for (i in 0 until shown) {
+                val event = events[shown-1-i]
+                val offset = gap*((shown-1)*.5f-i)
+                ServiceLogo(event.sub.title,event.sub.icon,Modifier.offset(x = offset-1.dp, y = -offset-2.dp)
+                    .size(size).border(1.dp,subPanel,ContinuousCorners(10.dp)))
             }
-            if (events.size > 2) Text("+${events.size-1}",fontSize = 10.sp,color = subDim,maxLines = 1)
+            if (events.size>3) Text("+" + (events.size-2),Modifier.align(Alignment.TopEnd)
+                .background(subPanel,CircleShape).padding(horizontal=3.dp),color=subDim,
+                fontWeight=FontWeight.Bold,fontSize=10.sp,lineHeight=13.sp,maxLines=1)
+            Text(text,Modifier.align(Alignment.BottomEnd).padding(2.dp)
+                .background(if(selected||todayCell) blue else subPanel, CircleShape)
+                .padding(horizontal=3.dp,vertical=1.dp),color=if(selected||todayCell) Color.White else label,
+                fontSize=13.sp,lineHeight=15.sp,fontWeight=FontWeight.Bold,maxLines=1)
         }
     }
 }
 
-private class CalendarMonth(val month: YearMonth, subscriptions: List<Pair<String, Sub>>) {
-    val events = subscriptions.events(month)
-    val grouped = events.groupBy { it.day.dayOfMonth }
-    val upcoming = events.filter { it.sub.schedule.recurring }
-    val totals = upcoming.groupBy { it.sub.currency }.mapValues { (_, list) ->
-        list.sumOf { it.sub.amount ?: BigDecimal.ZERO }
-    }
+private class CalendarMonth(val month: YearMonth, subscriptions: List<Pair<String, Sub>>,today: LocalDate) {
+    val events = subscriptions.events(month.atDay(1),month.atEndOfMonth(),today)
+    val grouped = events.groupBy { it.day.dayOfMonth }.mapValues { (_,items)->items.sortedBy { it.type.ordinal } }
+    val totals = events.moneyPeriods()
+    val linked = subscriptions.flatMap { (id,s) -> s.payments.flatMap { p ->
+        p.bills.filter { it != p.date && YearMonth.from(it) == month }.map { day ->
+            day.dayOfMonth to Triple(id,s.title,CalendarFocus(p.date,paymentId=p.id))
+        }
+    } }.groupBy({it.first},{it.second})
 }
 
 @Composable
 internal fun SubscriptionCalendar(
     rows: List<WalletRow>, state: CalendarNavigation, today: LocalDate, reduced: Boolean,
-    onLongPress: (String) -> Unit, open: (String) -> Unit,
+    onLongPress: (String) -> Unit, open: (String, CalendarFocus) -> Unit,
 ) {
     val subscriptions = remember(rows, today) { rows.map { it.id to it.subscription() } }
-    val pager = remember(state) { PagerState(currentPage = state.page) { monthCount } }
+    val feedback = LocalContent.current.feedback
+    val pager = remember(state,state.request) { PagerState(currentPage = state.page) { monthCount } }
     val scope = rememberCoroutineScope()
     // A partial swipe that springs back must keep the selected day and agenda intact.
     LaunchedEffect(pager) {
@@ -137,7 +166,7 @@ internal fun SubscriptionCalendar(
             if (pager.settledPage == target.page) state.show(target.page, selection)
         }
     }
-    val current = remember(subscriptions, state.page) { CalendarMonth(monthAt(state.page), subscriptions) }
+    val current = remember(subscriptions, state.page) { CalendarMonth(monthAt(state.page), subscriptions,today) }
     val month = current.month
     val chosen = state.day
     val agenda = if (chosen == 0) current.events else current.grouped[chosen].orEmpty()
@@ -152,18 +181,23 @@ internal fun SubscriptionCalendar(
             modifier = Modifier.fillMaxWidth().then(if (reduced) Modifier else Modifier.animateContentSize(tween(180))),
         ) { page ->
             val visible = page == state.page
-            val data = if (visible) current else remember(page, subscriptions) { CalendarMonth(monthAt(page), subscriptions) }
+            val data = if (visible) current else remember(page, subscriptions) { CalendarMonth(monthAt(page), subscriptions,today) }
             MonthGrid(data, today, if (visible) chosen else 0) { day ->
                 if (pager.settledPage == page && !pager.isScrollInProgress) {
+                    feedback.tick()
                     state.show(page, if (visible && chosen == day) 0 else day)
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 13.dp).heightIn(min = 48.dp),verticalAlignment = Alignment.CenterVertically) {
-            SubHeading(if (chosen == 0) "续费安排" else "${month.monthValue}月${chosen}日",Modifier.weight(1f))
+            SubHeading(if (chosen == 0) "本月明细" else "${month.monthValue}月${chosen}日",Modifier.weight(1f))
             if (chosen != 0) TextButton({ state.day = 0 }) { Text("查看全月",color = subBlue) }
         }
-        CalendarAgenda(agenda, chosen, onLongPress, open)
+        val linked = current.linked[chosen].orEmpty()
+        linked.forEach { (id,name,paid) ->
+            SubSelect(name,"已于 " + paid.day.stamp() + " 支付") { open(id,paid) }
+        }
+        if (linked.isEmpty() || agenda.isNotEmpty()) key(month,chosen) { CalendarAgenda(agenda,chosen,onLongPress,open) }
     }
 }
 
@@ -175,13 +209,33 @@ private fun MonthGrid(data: CalendarMonth, today: LocalDate, chosen: Int, select
         .background(Brush.verticalGradient(listOf(Color(0x277869D5),Color.Transparent),endY = 690f))
         .background(Brush.linearGradient(listOf(Color(0x202D73D6),Color.Transparent),end = androidx.compose.ui.geometry.Offset(480f,490f)))
         .padding(horizontal = 9.dp,vertical = 14.dp)) {
-        Text("全月预计续费 · ${data.upcoming.size} 笔",Modifier.padding(start = 10.dp,top = 4.dp,bottom = 3.dp),
-            fontSize = 13.sp,color = subDim)
-        if (totals.isEmpty()) Text("—",Modifier.padding(start = 10.dp),fontSize = 28.sp)
-        totals.forEach { (code,cost) ->
-            Text(cost.money(code),Modifier.padding(start = 10.dp),fontSize = if (totals.size == 1) 32.sp else 21.sp,
-                fontWeight = FontWeight.SemiBold,letterSpacing = (-.9).sp)
+        var code by remember { mutableStateOf("") }
+        val money = totals.find { it.code == code } ?: totals.firstOrNull()
+        if (totals.size>1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(start=5.dp,bottom=8.dp)) {
+            totals.forEach { total ->
+                Text(total.code,Modifier.clip(CircleShape).background(if(total==money) subBlue.copy(alpha=.14f) else Color.Transparent)
+                    .clickable { code = total.code }.padding(horizontal=12.dp,vertical=8.dp),
+                    color=if(total==money) subBlue else subDim,fontWeight=FontWeight.Medium,fontSize=14.sp)
+            }
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal=7.dp,vertical=3.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            val parts = listOf(
+                (if(money!=null && money.refunds.signum()>0) "净支出" else "已付") to money?.net?.money(money.code),
+                "待确认" to money?.amountText(money.pending),
+                "预计" to money?.amountText(money.expected))
+            parts.forEach { (name,value) ->
+                Column(Modifier.weight(1f)) {
+                    Text(name,fontSize=13.sp,color=subDim)
+                    Text(value ?: "—",fontSize=if((value?.length ?: 0)>8) 14.sp else 17.sp,
+                        fontWeight=FontWeight.SemiBold,letterSpacing=(-.25).sp)
+                }
+            }
+        }
+        if (money!=null && (money.refunds.signum()>0 || money.unknown>0)) Text(
+            buildList {
+                if(money.refunds.signum()>0) add("已退款 " + money.refunds.money(money.code))
+                if(money.unknown>0) add("${money.unknown} 笔金额待补")
+            }.joinToString(" · "),Modifier.padding(start=7.dp),color=subDim,fontSize=12.sp)
         Row(Modifier.fillMaxWidth().padding(top = 13.dp,bottom = 6.dp)) {
             "一二三四五六日".forEach { day ->
                 Box(Modifier.weight(1f),contentAlignment = Alignment.Center) {
@@ -209,36 +263,32 @@ private fun MonthGrid(data: CalendarMonth, today: LocalDate, chosen: Int, select
 
 @Composable
 private fun CalendarAgenda(
-    agenda: List<SubEvent>, chosen: Int, onLongPress: (String) -> Unit, open: (String) -> Unit,
+    agenda: List<SubEvent>, chosen: Int, onLongPress: (String) -> Unit, open: (String, CalendarFocus) -> Unit,
 ) {
     if (agenda.isEmpty()) SubGroup {
-        Text(if (chosen == 0) "本月暂无续费" else "当天暂无续费",Modifier.padding(20.dp),fontSize = 14.sp,color = subDim)
+        Text(if (chosen == 0) "本月暂无记录" else "当天暂无记录",Modifier.padding(20.dp),fontSize = 14.sp,color = subDim)
     }
-    agenda.forEach { event ->
+    var limit by remember { mutableIntStateOf(24) }
+    agenda.take(limit).forEach { event ->
         val s = event.sub
         val date = event.day
-        val label = when {
-            !s.schedule.recurring -> s.dueLabel
-            date != s.due -> "周期预计"
-            s.renewal.trial -> "试用转付费"
-            else -> "下次续费"
-        }
+        val label = event.label
         Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(subPanel)
-            .combinedClickable(onClick = { open(event.id) }, onLongClickLabel = "订阅快捷操作",
+            .combinedClickable(onClick = { open(event.id,CalendarFocus(event.day,event.bill?.takeIf { event.paymentId==null },event.paymentId)) }, onLongClickLabel = "订阅快捷操作",
                 onLongClick = { onLongPress(event.id) }, hapticFeedbackEnabled = false)
             .heightIn(min = 70.dp).padding(horizontal = 14.dp,vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(11.dp),verticalAlignment = Alignment.CenterVertically) {
             ServiceLogo(s.title,s.icon,Modifier.size(38.dp))
             Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(s.title,fontSize = 16.sp,fontWeight = FontWeight.SemiBold,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                Text(listOf(s.title,event.plan).filter(String::isNotBlank).joinToString(" · "),fontSize = 16.sp,fontWeight = FontWeight.SemiBold,maxLines = 1,overflow = TextOverflow.Ellipsis)
                 Text("${date.monthValue}月${date.dayOfMonth}日 · $label",color = subDim,fontSize = 13.sp)
             }
             Column(horizontalAlignment = Alignment.End,verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(if (s.schedule.recurring) s.payment else "—",fontSize = 16.sp,fontWeight = FontWeight.SemiBold)
-                Text(if (s.schedule.recurring) s.period else "到期不续",fontSize = 13.sp,color = subDim)
+                Text(event.text,fontSize = 16.sp,fontWeight = FontWeight.SemiBold)
+                Text(if(s.archived) "已归档" else s.period,fontSize = 13.sp,color = subDim)
             }
         }
         Spacer(Modifier.height(9.dp))
     }
+    if (agenda.size>limit) TextButton({limit+=24},Modifier.fillMaxWidth()) { Text("查看更多（剩余 ${agenda.size-limit} 项）") }
 }
-

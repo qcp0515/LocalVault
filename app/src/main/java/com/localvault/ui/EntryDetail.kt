@@ -34,8 +34,9 @@ internal fun AccountDetails(entry: EntrySummary, model: VaultContentViewModel, c
         rows.filter { it.kind=="sub" && !it.id.startsWith("draft:") && it.fields().optString("account")==entry.id }
     }
     val hidden = remember(rows) { rows.find { it.id=="prefs" }?.fields()?.optBoolean("hidden",true) ?: true }
-    var showName by remember(hidden,entry.updatedAt) { mutableStateOf(!hidden) }
-    var showPassword by remember(entry.updatedAt) { mutableStateOf(false) }
+    val preview = LocalWalletPreview.current
+    var showName by remember(hidden,entry.updatedAt,preview) { mutableStateOf(!hidden) }
+    var showPassword by remember(entry.updatedAt,preview) { mutableStateOf(false) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
         showPassword = false
         if (hidden) showName = false
@@ -44,7 +45,8 @@ internal fun AccountDetails(entry: EntrySummary, model: VaultContentViewModel, c
     var changing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var record by remember(entry.updatedAt) { mutableStateOf<VaultEntry?>(null) }
-    LaunchedEffect(entry.updatedAt) {
+    if (!preview) LaunchedEffect(entry.updatedAt) {
+        if (record != null) return@LaunchedEffect
         try {
             record = requireNotNull(model.get(entry.id))
         } catch (cancelled:CancellationException) { throw cancelled }
@@ -55,24 +57,25 @@ internal fun AccountDetails(entry: EntrySummary, model: VaultContentViewModel, c
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         error?.let { DialogError(it) }
         val r=record
-        if (r==null) {
-            if (error==null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            return@Column
-        }
+        if (error != null && r == null) return@Column
+        // The summary supplies the same layout while dragging and while the
+        // committed entry loads. Its password never enters the summary.
+        val username = r?.username ?: entry.username
+        val website = r?.website ?: entry.website
         SubGroup {
-            if (r.username.isNotEmpty()) {
-                SecretValue("账号",if (showName) r.username else "••••••",showName,
-                    { showName=!showName },{ model.copy(r.username) })
+            if (username.isNotEmpty()) {
+                SecretValue("账号",if (showName) username else "••••••",showName,
+                    { showName=!showName },{ model.copyAccount(username) })
                 SubLine()
             }
-            SecretValue("密码",if(showPassword) r.password.toString(Charsets.UTF_8) else "••••••••••••",showPassword,
-                { showPassword=!showPassword },{ model.copyEntry(entry.id) })
+            SecretValue("密码",if(showPassword && r != null) r.password.toString(Charsets.UTF_8) else "••••••••••••",showPassword,
+                { showPassword=!showPassword },{ model.copyEntry(entry.id) }, enabled = r != null)
             SubLine()
             SubSelect("分类",fields.accountCategories(entry.category).categoryNames())
             if (purpose.isNotEmpty()) { SubLine(); SubSelect("用途",purpose) }
             if (alias.isNotEmpty()) { SubLine(); SubSelect("别名",alias) }
-            if (r.website.isNotEmpty()) { SubLine(); SubSelect("网址",r.website) }
-            if (r.notes.isNotEmpty()) { SubLine(); SubSelect("备注",r.notes) }
+            if (website.isNotEmpty()) { SubLine(); SubSelect("网址",website) }
+            if (r != null && r.notes.isNotEmpty()) { SubLine(); SubSelect("备注",r.notes) }
         }
         SubGroup {
             SubToggle("常用账号",entry.favorite,!changing) { value ->
@@ -118,7 +121,7 @@ internal fun AccountDetails(entry: EntrySummary, model: VaultContentViewModel, c
 }
 
 @Composable
-private fun SecretValue(label:String, text:String, shown:Boolean, reveal:()->Unit, copy:()->Unit) {
+private fun SecretValue(label:String, text:String, shown:Boolean, reveal:()->Unit, copy:()->Unit, enabled:Boolean = true) {
     Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(start=16.dp,end=4.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Text(label,fontSize=16.sp)
@@ -127,8 +130,8 @@ private fun SecretValue(label:String, text:String, shown:Boolean, reveal:()->Uni
             fontFamily=if(label=="密码")FontFamily.Monospace else FontFamily.Default,
             fontSize=15.sp,color=if(shown) MaterialTheme.colorScheme.onSurface else subDim)
         CompositionLocalProvider(LocalContentColor provides subBlue) {
-            IconButton(reveal) { VaultIcon(if(shown)Glyph.HIDE else Glyph.EYE,(if(shown)"隐藏" else "显示")+label) }
-            IconButton(copy) { VaultIcon(Glyph.COPY,"复制"+label,Modifier.size(21.dp)) }
+            IconButton(reveal,enabled=enabled) { VaultIcon(if(shown)Glyph.HIDE else Glyph.EYE,(if(shown)"隐藏" else "显示")+label) }
+            IconButton(copy,enabled=enabled) { VaultIcon(Glyph.COPY,"复制"+label,Modifier.size(21.dp)) }
         }
     }
 }

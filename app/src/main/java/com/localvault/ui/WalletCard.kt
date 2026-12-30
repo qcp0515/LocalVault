@@ -34,42 +34,46 @@ internal data class WalletCard(
     val rightLabel: String,
     val rightValue: String,
     val color: Color,
+    val cardInk: CardInk = CardInk.AUTO,
 ) {
     override fun toString() = "WalletCard(REDACTED)"
 }
 
-// These are the approved prototype gradients for the corresponding catalogue swatches.
-// New, imported and user-defined colours use the luminance-based ramp below.
-private fun cardBrush(base: Color, dark: Boolean, document: Boolean): Brush {
-    val source = base.copy(alpha = 1f)
-    fun ramp(a: Long, b: Long, c: Long) =
-        Brush.linearGradient(0f to Color(a), .61f to Color(b), 1f to Color(c))
-    if (!document) when (source) {
-        Color(0xFF00BC69) -> return ramp(0xFF008F43, 0xFF00B967, 0xFF61DA9D)
-        Color(0xFF117C87) -> return ramp(0xFF004152, 0xFF008997, 0xFF46C3CB)
-        Color(0xFF386AC1), Color(0xFF386DC6) -> return ramp(0xFF163770, 0xFF275492, 0xFF547ACE)
-        Color(0xFF494850), Color(0xFF464953) -> return ramp(0xFF141616, 0xFF454646, 0xFF777879)
-        Color(0xFFCB1333) -> return ramp(0xFF77000E, 0xFFC12135, 0xFFE85567)
-        Color(0xFF51428D) -> return ramp(0xFF252539, 0xFF52468B, 0xFF9588DC)
-        Color(0xFF00BC67) -> return ramp(0xFF007D36, 0xFF06AD57, 0xFF5EE39E)
-        Color(0xFF333439) -> return ramp(0xFF232328, 0xFF34364A, 0xFF777879)
-        Color(0xFF2185EF) -> return ramp(0xFF1061AE, 0xFF1280E4, 0xFF65C2FF)
+// Keep the same ramp on a card, its preview and the list badge. Limit the entire
+// gradient, not just the centre, because renewal dates sit on the brightest edge.
+@Immutable
+internal data class CardPalette(val start: Color, val middle: Color, val end: Color, val ink: Color) {
+    val brush = Brush.linearGradient(0f to start, .59f to middle, 1f to end)
+}
+
+internal fun cardPalette(color: Color, cardInk: CardInk = CardInk.AUTO): CardPalette {
+    val base = color.copy(alpha = 1f)
+    val light = base.luminance()
+    fun Color.scale(factor: Float) =
+        Color(red * factor, green * factor, blue * factor)
+    fun Color.tint(fraction: Float) = Color(red + (1f-red)*fraction,
+        green + (1f-green)*fraction, blue + (1f-blue)*fraction)
+    fun Color.capped(max: Float): Color {
+        val y = luminance()
+        return if (y <= max) this else scale(kotlin.math.sqrt(max / y))
     }
-    val light = source.luminance()
-    val amount = when {
-        light > .55f -> .46f
-        light > .35f -> .21f
-        light > .20f -> .09f
-        else -> .04f
+    if (light >= .28f) {
+        val front = base.scale(maxOf(.81f, kotlin.math.sqrt(.25f / light)))
+        return CardPalette(front,base,base.tint(.34f),cardInk.color ?: Color(0xFF0C111A))
     }
-    val middle = lerp(source, Color.Black, amount)
-    val front = lerp(middle, Color.Black, if (dark) .28f else .30f)
-    val edge = lerp(middle, Color.White, when {
-        light < .035f -> .37f
-        light < .12f -> .25f
-        else -> if (dark) .20f else .16f
-    })
-    return Brush.linearGradient(0f to front, .58f to middle, 1f to edge)
+    val middle = base.capped(.139f)
+    val edge = middle.tint(if (light < .04f) .32f else .17f).capped(.165f)
+    return CardPalette(middle.scale(.69f),middle,edge,cardInk.color ?: Color.White)
+}
+
+@Composable
+internal fun DocumentLogo(type: String, color: Color, modifier: Modifier) {
+    val palette = remember(color) { cardPalette(color) }
+    Box(modifier.background(palette.brush,ContinuousCorners(11.dp)), contentAlignment = Alignment.Center) {
+        CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides palette.ink) {
+            VaultIcon(documentGlyph(type),null,Modifier.size(23.dp))
+        }
+    }
 }
 
 @Composable
@@ -82,8 +86,8 @@ internal fun WalletFace(
     held: Boolean = false,
     reveal: (() -> Float)? = null,
 ) {
-    val dark = MaterialTheme.colorScheme.background.luminance() < .5f
-    val background = remember(card.color, dark, document) { cardBrush(card.color, dark, document) }
+    val palette = remember(card.color,card.cardInk) { cardPalette(card.color,card.cardInk) }
+    val ink = palette.ink
     val shape = MaterialTheme.shapes.extraLarge
     // Only the edge immediately below the moving card yields. Its own continuous
     // outline is redrawn from the new top, leaving the held face completely intact.
@@ -102,9 +106,10 @@ internal fun WalletFace(
         this.shape = shape
         clip = true
         shadowElevation = if (held) 10.dp.toPx() else 0f
-    }.background(background)
-        .then(if (document) Modifier.certificateTexture(card.leftLabel) else Modifier)
-        .then(if (held) Modifier.background(Color.White.copy(alpha = .075f)) else Modifier)) {
+    }.background(palette.brush)
+        .then(if (document) Modifier.certificateTexture(card.leftLabel,
+            if (ink == Color.White) Color.Black else Color.White) else Modifier)
+        .then(if (held) Modifier.background(ink.copy(alpha = .04f)) else Modifier)) {
         val compact = maxWidth < 324.dp
         val side = if (document) 22.dp else if (compact) 14.dp else 19.dp
         val scale = LocalDensity.current.fontScale
@@ -122,8 +127,8 @@ internal fun WalletFace(
             }, verticalAlignment = Alignment.CenterVertically) {
                 val badge = Modifier.size(if (compact) 33.dp else 36.dp).clip(ContinuousCorners(9.dp))
                 if (document) {
-                    Box(badge.background(Color.White.copy(alpha = .18f)), contentAlignment = Alignment.Center) {
-                        CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                    Box(badge.background(ink.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
+                        CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) {
                             VaultIcon(documentGlyph(card.leftLabel), modifier = Modifier.size(24.dp))
                         }
                     }
@@ -132,11 +137,11 @@ internal fun WalletFace(
                 Column(Modifier.weight(1f)) {
                     Text(card.name, fontSize = if (compact) 17.sp else 20.sp,
                         lineHeight = if (compact) 21.sp else 23.sp,
-                        letterSpacing = (-.42).sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                        letterSpacing = (-.42).sp, fontWeight = FontWeight.SemiBold, color = ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (card.subtitle.isNotEmpty()) {
                         Text(card.subtitle, fontSize = 13.sp, lineHeight = 17.sp,
-                            color = Color.White.copy(alpha = .89f), softWrap = false,
+                            color = ink.copy(alpha = .97f), softWrap = false,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -145,12 +150,12 @@ internal fun WalletFace(
                 Spacer(Modifier.weight(1f))
                 Text(card.leftValue, Modifier.graphicsLayer { alpha = infoAlpha() }, fontSize = if (compact) 17.sp else 20.sp, lineHeight = 26.sp,
                     fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
-                    color = Color.White, maxLines = 1, letterSpacing = 1.sp,
+                    color = ink, maxLines = 1, letterSpacing = 1.sp,
                     overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.graphicsLayer { alpha = infoAlpha() }, verticalAlignment = Alignment.CenterVertically) {
                     Text(listOf(card.rightLabel, card.rightValue).filter { it.isNotBlank() }.joinToString(" "),
-                        Modifier.weight(1f), fontSize = 14.sp, lineHeight = 20.sp, color = Color.White,
+                        Modifier.weight(1f), fontSize = 14.sp, lineHeight = 20.sp, color = ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                 }
@@ -159,7 +164,7 @@ internal fun WalletFace(
                 Row(Modifier.fillMaxWidth().graphicsLayer { alpha = infoAlpha() },
                     verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Column(Modifier.weight(if (isAmount) 1.25f else 1f)) {
-                        if (card.leftLabel.isNotEmpty()) CardLabel(card.leftLabel)
+                        if (card.leftLabel.isNotEmpty()) CardLabel(card.leftLabel,ink)
                         val valueSize = when {
                             !isAmount -> 17
                             card.leftValue.length > 10 -> 16
@@ -169,14 +174,14 @@ internal fun WalletFace(
                         }
                         Text(card.leftValue, fontWeight = FontWeight.SemiBold, fontSize = valueSize.sp,
                             lineHeight = (valueSize + 4).sp, letterSpacing = (if (isAmount) -.8 else -.2).sp,
-                            color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (isAmount) {
                         Column(Modifier.weight(1f).padding(bottom = 3.dp), horizontalAlignment = Alignment.End) {
-                            CardLabel(card.rightLabel)
+                            CardLabel(card.rightLabel,ink)
                             if (card.rightValue.isNotEmpty()) Text(card.rightValue, fontSize = if (compact) 14.sp else 16.sp,
                                 lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End,
-                                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -186,14 +191,14 @@ internal fun WalletFace(
 }
 
 @Composable
-private fun CardLabel(label: String) {
+private fun CardLabel(label: String, ink: Color) {
     Text(label, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        color = Color.White.copy(alpha = .87f))
+        color = ink.copy(alpha = .97f))
 }
 
 // Keep the pattern geometry independent of the animated height. A handful of
 // broad bands avoids tessellating hundreds of intersecting curves on each frame.
-private fun Modifier.certificateTexture(type: String) = drawWithCache {
+private fun Modifier.certificateTexture(type: String, patternColor: Color) = drawWithCache {
     val w = size.width
     val h = size.height
     val bands = Path()
@@ -222,5 +227,5 @@ private fun Modifier.certificateTexture(type: String) = drawWithCache {
         }
     }
     val stroke = Stroke(if (pattern == 2) 6.dp.toPx() else 1.1.dp.toPx())
-    onDrawBehind { drawPath(bands, Color.White.copy(alpha = if (pattern == 2) .065f else .15f), style = stroke) }
+    onDrawBehind { drawPath(bands, patternColor.copy(alpha = if (pattern == 2) .07f else .13f), style = stroke) }
 }

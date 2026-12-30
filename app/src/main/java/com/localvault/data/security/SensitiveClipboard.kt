@@ -29,7 +29,7 @@ class SensitiveClipboard @Inject constructor(
     /** Called on the main thread. Does not retain password text in the timer closure. */
     fun copy(password: String) {
         val id = UUID.randomUUID().toString()
-        val clip = ClipData.newPlainText("密码", password)
+        val clip = ClipData.newPlainText("密码证件夹", password)
         clip.description.extras = PersistableBundle().apply {
             putBoolean("android.content.extra.IS_SENSITIVE", true)
             putString(OWNER, id)

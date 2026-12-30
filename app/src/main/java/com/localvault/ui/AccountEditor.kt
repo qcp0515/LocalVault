@@ -58,6 +58,8 @@ private class AccountForm(base: VaultEntry?, val metadata: WalletRow?) {
     var alias by mutableStateOf(metadata?.fields()?.optString("alias").orEmpty())
     var purpose by mutableStateOf(metadata?.fields()?.optString("purpose").orEmpty())
     var icon by mutableStateOf(metadata?.fields()?.optString("icon").orEmpty())
+    var cardColor by mutableStateOf(metadata?.fields()?.optString("cardColor")?.rgbColor()?.rgb().orEmpty())
+    var cardInk by mutableStateOf(metadata?.fields().cardInk())
     var touched by mutableStateOf(false)
     val isDevice get() = purpose == "设备解锁"
 
@@ -70,6 +72,8 @@ private class AccountForm(base: VaultEntry?, val metadata: WalletRow?) {
             put("alias",alias)
             put("purpose",purpose)
             put("icon",icon)
+            if (cardColor.isEmpty()) remove("cardColor") else put("cardColor",cardColor)
+            putCardInk(cardInk)
             put("categories", JSONArray(categories.map { it.name }))
         }.toString())
 }
@@ -146,6 +150,12 @@ internal fun AccountEditor(entry: EntrySummary?, model: VaultContentViewModel,
                     SubInput("服务名称",f.title,"必填",length = 256) { f.title = it; changed() }
                     SubLine()
                     ChooseIcon(f.title,icon) { f.icon = it; changed() }
+                    SubLine()
+                    CardColorRow(f.cardColor,f.cardInk,f.title,icon) { color,ink ->
+                        f.cardColor = color
+                        f.cardInk = ink
+                        changed()
+                    }
                     SubLine()
                     SubSelect("分类",f.categories.categoryNames()) { picker = EditPicker.CATEGORY }
                 }

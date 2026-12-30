@@ -33,7 +33,7 @@ import java.time.temporal.ChronoUnit
 
 private class Record(val card:WalletCard,val row:WalletRow,val pin:Boolean,val order:Int,
     val icon:String,val hint:String,val side:String,val detail:String,val filter:Int,
-    val haystack:String,val urgent:Boolean=false,val account:EntrySummary?=null) {
+    val haystack:String,val urgent:Boolean=false,val archived:Boolean=false,val account:EntrySummary?=null) {
     val id get()=card.id
 }
 private fun String.masked():String = when {
@@ -61,9 +61,9 @@ private fun collectRecords(tab:Int,accounts:List<EntrySummary>,rows:List<WalletR
             val purpose=j.optString("purpose").ifBlank{names}
             val who=if(hidden)e.username.masked() else e.username.ifBlank{purpose}
             val subtitle=if(alias.isBlank()) names else "$names · $alias"
-            val color=colors[icon] ?: books.resolve(e.title,icon)?.color ?: Color(0xFF4265AD)
+            val color=j.optString("cardColor").rgbColor() ?: books.cardBackground(e.title,icon,colors[icon])
             val card=WalletCard(e.id,e.title,subtitle,if(e.username.isBlank())"用途" else "账号",
-                if(e.username.isBlank())purpose else who,"","",color)
+                if(e.username.isBlank())purpose else who,"","",color,j.cardInk())
             Record(card,row,e.favorite,j.optInt("order",Int.MAX_VALUE),icon,
                 if(alias.isNotEmpty())"$alias · $who" else who,"","",categories.categoryMask(),
                 listOf(e.title,e.username,e.website,purpose,alias,names).joinToString(" "),account=e)
@@ -79,19 +79,24 @@ private fun collectRecords(tab:Int,accounts:List<EntrySummary>,rows:List<WalletR
                 listOf(d.title,d.owner,d.type,d.number,d.notes).joinToString(" "),distance!=null && distance<=maxOf(30,d.days.toIntOrNull()?:0))
         } else {
             val s=row.subscription()
-            val c=subCard(row,colors[s.icon] ?: books.resolve(s.title,s.icon)?.color ?:Color(0xFF365A9E))
-            val next=s.schedule.upcoming(today)
+            val c=subCard(row,s.cardColor.rgbColor() ?: books.cardBackground(s.title,s.icon,colors[s.icon]))
+            val next=s.nextDate(today)
+            val pending=s.pendingCount(today)
             val days=next?.let{ ChronoUnit.DAYS.between(today,it) }
             val hint=when {
+                s.archived->"已归档"
+                s.missingDue->"请补充日期"
                 s.trialPending->"待确认转付费 · "+s.due.stamp()
+                pending>0->"$pending 期待确认" + (s.nextBill(today.plusDays(1))?.let { " · 下次 "+it.day.stamp() } ?: "")
+                s.renewal==com.localvault.domain.subscription.Renewal.PAUSED->"已暂停"
                 s.expired->"已过期 · "+s.due.stamp()
                 !s.unit.timed->if(s.quotaEnded)"已用完 · "+c.rightValue else c.rightValue
                 next!=null && days!=null->dueText(days,if(s.renewal.trial)"试用结束" else if(s.renewal.recurring)"续费" else "到期")+" · "+next.stamp()
                 else->c.rightValue
             }
             Record(c,row,s.pin,s.order,s.icon,hint,c.leftValue,c.subtitle,0,
-                listOf(s.title,s.notes,s.currency,c.subtitle).joinToString(" "),
-                s.quotaEnded || days!=null && days<=maxOf(3,s.days.toIntOrNull()?:0))
+                listOf(s.title,s.planName,s.notes,s.currency,c.subtitle).joinToString(" "),
+                pending>0 || s.quotaEnded || days!=null && days<=maxOf(3,s.days.toIntOrNull()?:0),archived=s.archived)
         }
     }
 }
@@ -110,9 +115,7 @@ private fun Section(title:String,button:String,manage:Boolean=false,click:()->Un
 }
 @Composable
 private fun RecordLogo(r:Record,tab:Int,modifier:Modifier){
-    if(tab==1)Box(modifier.background(r.card.color,ContinuousCorners(11.dp)),contentAlignment=Alignment.Center){
-        CompositionLocalProvider(LocalContentColor provides Color.White){VaultIcon(documentGlyph(r.card.leftLabel),null,Modifier.size(23.dp))}
-    } else ServiceLogo(r.card.name,r.icon,modifier)
+    if(tab==1) DocumentLogo(r.card.leftLabel,r.card.color,modifier) else ServiceLogo(r.card.name,r.icon,modifier)
 }
 @Composable
 private fun RecordLine(r:Record,tab:Int,open:()->Unit,hold:(()->Unit)?=null,select:Boolean?=null) {
@@ -158,8 +161,13 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
             runCatching{ name to sampledColor(ctx.packageManager.getApplicationIcon(name.drop(4)).toBitmap(48,48)) }.getOrNull()
         }.toMap()}
     }
-    val all=remember(tab,entries,rows,books,hidden,today,appColors){collectRecords(tab,entries,rows,hidden,books,today,appColors)}
-    val byId=remember(all){all.associateBy{it.id}}
+    val records=remember(tab,entries,rows,books,hidden,today,appColors){collectRecords(tab,entries,rows,hidden,books,today,appColors)}
+    val byId=remember(records){records.associateBy{it.id}}
+    val all=remember(records){records.filterNot { it.archived }}
+    val archived=remember(records){records.filter { it.archived }}
+    var showArchive by remember { mutableStateOf(false) }
+    var focus by remember { mutableStateOf<CalendarFocus?>(null) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { today=LocalDate.now() }
     var expanded by remember{mutableStateOf<String?>(null)}
     var detail by remember{mutableStateOf<String?>(null)}
     var editor by remember{mutableStateOf<String?>(null)}
@@ -169,6 +177,12 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
     var search by remember{mutableStateOf(false)}
     var stats by remember{mutableStateOf(false)}
     val calendarState = LocalVaultNavigation.current.calendar
+    LaunchedEffect(tab,calendarState.openStats) {
+        if (tab==2 && calendarState.openStats) {
+            stats=true
+            calendarState.openStats=false
+        }
+    }
     val calendar = tab == 2 && calendarState.visible
     var filter by rememberSaveable{mutableIntStateOf(0)}
     var sort by rememberSaveable{mutableIntStateOf(0)}
@@ -188,7 +202,7 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
         }
     }
     val pinned=remember(all,expanded){all.filter{it.pin||it.id==expanded}.sortedBy{it.order}}
-    val allSubs=remember(all){all.map{it.row}}
+    val allSubs=remember(records){records.map{it.row}}
     fun applyPins(ids:List<String>,done:()->Unit={}){
         val positions=ids.withIndex().associate{ it.value to it.index }
         val changed=all.filter{(it.id in positions)!=it.pin || it.pin&&positions[it.id]!=it.order}
@@ -203,7 +217,7 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
         byId[id]?.let{ r->when(tab){
             0->AccountDetails(r.account!!,model,onClose)
             1->DocumentsDetails(r.row,model,onClose)
-            else->SubscriptionDetails(r.row,model,entries,onClose)
+            else->SubscriptionDetails(r.row,model,entries,onClose,target=if (id==detail) focus else null)
         }}
     }
     FrostedPage(title, actions = {
@@ -222,7 +236,7 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
             contentPadding=PaddingValues(top=inset,bottom=clearance)) {
             if(calendar)item("month"){
                 SubscriptionCalendar(allSubs,calendarState,today,prefs.optBoolean("reduced"),
-                    onLongPress={id->model.feedback.tick(); actions=id}){detail=it}
+                    onLongPress={id->model.feedback.tick(); actions=id}){id,target->focus=target;detail=id}
             }
             else{
                 item("cards"){
@@ -241,7 +255,7 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
                         Row(Modifier.fillMaxWidth().clip(CircleShape).background(subPanel).padding(4.dp)){
                             listOf("全部","证照","卡片与资料").forEachIndexed{i,name->
                                 Text(name,Modifier.weight(1f).clip(CircleShape).background(if(i==filter)subDim.copy(alpha=.17f) else Color.Transparent)
-                                    .clickable{filter=i}.padding(vertical=9.dp),textAlign=TextAlign.Center,fontSize=14.sp,
+                                    .clickable{if(i!=filter){model.feedback.tick();filter=i}}.padding(vertical=9.dp),textAlign=TextAlign.Center,fontSize=14.sp,
                                     fontWeight=if(i==filter)FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
@@ -262,11 +276,24 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
                         TextButton({if(all.isEmpty())editor="" else filter=0}){Text(if(all.isEmpty())"新增"+title else "显示全部")}
                     }
                 }
+                if(archived.isNotEmpty() && all.isEmpty()) item {
+                    SubSelect("已归档",archived.size.toString()){showArchive=true}
+                }
                 items(ordered,key={ "row:"+it.id }){r->
                     RecordLine(r,tab,{detail=r.id},{ model.feedback.tick(); actions=r.id })
                     Spacer(Modifier.height(9.dp))
                 }
+                if(archived.isNotEmpty() && all.isNotEmpty()) item {
+                    SubSelect("已归档",archived.size.toString()){showArchive=true}
+                }
             }
+        }
+    }
+    LaunchedEffect(expanded,all) { if(expanded!=null && all.none { it.id==expanded }) expanded=null }
+    if(showArchive) SubSheet("已归档",{showArchive=false},cancel="关闭") {
+        val finish=LocalSheetFinish.current
+        LazyColumn(Modifier.weight(1f,false)) {
+            items(archived,key={it.id}){r->RecordLine(r,tab,{finish{showArchive=false;detail=r.id}})}
         }
     }
     LaunchedEffect(created,ordered){
@@ -274,7 +301,8 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
             if(pos>=0){list.scrollToItem(pos+2);detail=id;created=null}
         }
     }
-    if(stats)SubscriptionStats(allSubs){stats=false}
+    if(stats)SubscriptionStats(allSubs,today,if(calendar)calendarState.month else java.time.YearMonth.from(today),
+        goTo={date->stats=false;calendarState.goTo(date);scope.launch{calendarState.list.scrollToItem(0)}}){stats=false}
     if(search||manage){
         val motion=remember { SheetController() }
         var q by remember{mutableStateOf("")}
@@ -305,16 +333,16 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
         }
     }
     detail?.let{ id->byId[id]?.let{ r->
-        SubSheet(title+"详情",{detail=null},ok={editor=id},cancel="关闭",done="编辑"){
+        SubSheet(title+"详情",{detail=null; focus=null},ok={editor=id},cancel="关闭",done="编辑"){
             Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 WalletFace(r.card,tab==1,Modifier.fillMaxWidth().height(if(tab==1)200.dp else if(tab==0)145.dp else 169.dp),
                     {_,m->RecordLogo(r,tab,m)})
-                info(id){detail=null}
+                info(id){detail=null; focus=null}
             }
         }
     }}
     actions?.let{byId[it]?.account}?.let{e->
-        EntryActions(e,{actions=null},{model.copy(e.username)},{model.copyEntry(e.id)},
+        EntryActions(e,{actions=null},{model.copyAccount(e.username)},{model.copyEntry(e.id)},
             {scope.launch{model.favorite(e.id,!e.favorite)}},{editor=e.id},{deleting=e.id})
     }
     if (tab != 0) actions?.let(byId::get)?.let { r ->
@@ -332,7 +360,7 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
                         val number = r.row.documentInfo().number
                         if(number.isNotEmpty()) {
                             SubLine()
-                            QuickAction("复制号码",Glyph.COPY,dismiss){model.copy(number)}
+                            QuickAction("复制号码",Glyph.COPY,dismiss){model.copyDocumentNumber(number)}
                         }
                     }
                 }

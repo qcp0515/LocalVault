@@ -1,6 +1,9 @@
 package com.localvault
 
 import android.os.Bundle
+import android.content.Intent
+import com.localvault.ui.LocalWidgetRoute
+import com.localvault.ui.WidgetRoute
 import android.os.Build
 import android.app.ActivityManager
 import androidx.compose.runtime.LaunchedEffect
@@ -48,8 +51,16 @@ class MainActivity : FragmentActivity() {
         }, captureEnabled = { contentModel.settings.value.allowScreenCapture })
     }
 
+    private val widgetRoute = WidgetRoute()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        widgetRoute.accept(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) widgetRoute.accept(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         lifecycleScope.launch { session.state.collect { capture.refresh() } }
@@ -76,7 +87,7 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 if (foreground) HapticHost(viewModel.feedback)
-                CompositionLocalProvider(LocalCaptureWindows provides capture) {
+                CompositionLocalProvider(LocalCaptureWindows provides capture,LocalWidgetRoute provides widgetRoute) {
                     VaultScreen(viewModel, contentModel, foreground) { enroll ->
                         contentModel.biometric.authenticate(this, enroll,
                             onUnlocked = viewModel.feedback::biometricUnlocked,

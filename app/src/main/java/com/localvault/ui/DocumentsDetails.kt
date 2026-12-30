@@ -24,7 +24,8 @@ internal fun DocumentsDetails(row: WalletRow, model: VaultContentViewModel, clos
     val scope = rememberCoroutineScope()
     var action by remember { mutableStateOf<DocAction?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var visible by remember { mutableStateOf(false) }
+    val preview = LocalWalletPreview.current
+    var visible by remember(preview) { mutableStateOf(false) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { visible = false }
     var error by remember { mutableStateOf<String?>(null) }
     fun update(next: DocumentInfo) {
@@ -54,7 +55,7 @@ internal fun DocumentsDetails(row: WalletRow, model: VaultContentViewModel, clos
                         IconButton({ visible = !visible }) {
                             VaultIcon(if (visible) Glyph.HIDE else Glyph.EYE,if (visible) "隐藏号码" else "显示号码",Modifier.size(21.dp))
                         }
-                        IconButton({ model.copy(doc.number) }) { VaultIcon(Glyph.COPY,"复制号码",Modifier.size(20.dp)) }
+                        IconButton({ model.copyDocumentNumber(doc.number) }) { VaultIcon(Glyph.COPY,"复制证件号",Modifier.size(20.dp)) }
                     }
                 }
             }
@@ -76,7 +77,7 @@ internal fun DocumentsDetails(row: WalletRow, model: VaultContentViewModel, clos
             }
         }
         if (doc.pages.isNotEmpty()) {
-            SubGroup { DocumentPages(doc,model) }
+            key(preview) { SubGroup { DocumentPages(doc,model) } }
             Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button({action = DocAction.EXPORT},Modifier.weight(1f).heightIn(min = 50.dp),
                     enabled = !busy,colors = ButtonDefaults.buttonColors(containerColor = subBlue,contentColor = Color.White)) {

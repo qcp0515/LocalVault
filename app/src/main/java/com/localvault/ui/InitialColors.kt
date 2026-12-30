@@ -25,8 +25,8 @@ import androidx.compose.ui.unit.sp
 import com.localvault.ui.theme.ContinuousCorners
 import kotlin.math.roundToInt
 
-private fun Color.rgb() = (toArgb() and 0xFFFFFF).toString(16).padStart(6, '0').uppercase()
-private fun String.rgbColor(): Color? = takeIf { it.length == 6 && it.all { c -> c in "0123456789abcdefABCDEF" } }
+internal fun Color.rgb() = (toArgb() and 0xFFFFFF).toString(16).padStart(6, '0').uppercase()
+internal fun String.rgbColor(): Color? = takeIf { it.length == 6 && it.all { c -> c in "0123456789abcdefABCDEF" } }
     ?.toInt(16)?.let { Color(it or 0xFF000000.toInt()) }
 
 // The record's encrypted icon key carries both opaque RGB values, including in drafts and backups.
@@ -144,40 +144,47 @@ private fun ColorSheet(paper: Boolean, letter: String, source: InitialColors, cl
         Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) { Sample(letter,preview,64) }
-            SubGroup {
-                listOf("红","绿","蓝").forEachIndexed { index,label ->
-                    val shift = (2-index)*8
-                    val channel = (color.toArgb() ushr shift) and 255
-                    fun replace(value: Int) = Color((color.toArgb() and (255 shl shift).inv()) or (value shl shift))
-                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),
-                        horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text(label,fontSize=15.sp,color=subDim)
-                        Slider(value=channel.toFloat(), valueRange=0f..255f,
-                            interactionSource=remember { MutableInteractionSource() }, onValueChange = {
-                            color = replace(it.roundToInt())
-                            hex = color.rgb()
-                        }, modifier = Modifier.weight(1f).semantics {
-                            contentDescription = label + "色"
-                            stateDescription = channel.toString()
-                        }, thumb = {
-                            Box(Modifier.size(26.dp).shadow(3.dp,CircleShape)
-                                .background(Color.White,CircleShape).border(.5.dp,Color.Black.copy(alpha=.1f),CircleShape))
-                        }, track = {
-                            Box(Modifier.fillMaxWidth().height(9.dp)
-                                .background(Brush.horizontalGradient(listOf(replace(0),replace(255))),CircleShape)
-                                .border(.5.dp,subDim.copy(alpha=.18f),CircleShape))
-                        })
-                        Text(channel.toString(),Modifier.widthIn(min=30.dp),fontSize=14.sp)
-                    }
-                }
-                SubLine()
-                SubInput("色号  #",hex,"六位色号",KeyboardType.Ascii,7) { input ->
-                    val clean = input.removePrefix("#")
-                    if (clean.length <= 6 && clean.all { it in "0123456789ABCDEFabcdef" }) {
-                        hex = clean.uppercase()
-                        hex.rgbColor()?.let { color = it }
-                    }
-                }
+            RgbControls(color,hex) {
+                hex = it
+                it.rgbColor()?.let { parsed -> color = parsed }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RgbControls(color: Color, hex: String, change: (String) -> Unit) {
+    SubGroup {
+        listOf("红","绿","蓝").forEachIndexed { index,label ->
+            val shift = (2-index)*8
+            val channel = (color.toArgb() ushr shift) and 255
+            fun replace(value: Int) = Color((color.toArgb() and (255 shl shift).inv()) or (value shl shift))
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),
+                horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text(label,fontSize=15.sp,color=subDim)
+                Slider(value=channel.toFloat(), valueRange=0f..255f,
+                    interactionSource=remember { MutableInteractionSource() }, onValueChange = {
+                    change(replace(it.roundToInt()).rgb())
+                }, modifier = Modifier.weight(1f).semantics {
+                    contentDescription = label + "色"
+                    stateDescription = channel.toString()
+                }, thumb = {
+                    Box(Modifier.size(26.dp).shadow(3.dp,CircleShape)
+                        .background(Color.White,CircleShape).border(.5.dp,Color.Black.copy(alpha=.1f),CircleShape))
+                }, track = {
+                    Box(Modifier.fillMaxWidth().height(9.dp)
+                        .background(Brush.horizontalGradient(listOf(replace(0),replace(255))),CircleShape)
+                        .border(.5.dp,subDim.copy(alpha=.18f),CircleShape))
+                })
+                Text(channel.toString(),Modifier.widthIn(min=30.dp),fontSize=14.sp)
+            }
+        }
+        SubLine()
+        SubInput("色号  #",hex,"六位色号",KeyboardType.Ascii,7) { input ->
+            val clean = input.removePrefix("#")
+            if (clean.length <= 6 && clean.all { it in "0123456789ABCDEFabcdef" }) {
+                change(clean.uppercase())
             }
         }
     }

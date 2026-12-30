@@ -139,6 +139,8 @@ internal fun Appearance(
                         openSettings(reminderSettings(context), "请在系统设置中管理通知。")
                     })
                 SubLine()
+                DesktopWidgetSettings()
+                SubLine()
                 PreferenceRow("减弱动态效果", Glyph.STACK, Color(0xFF8158DA), checked = reduced, reduced = reduced,
                     change = { toggle("reduced", it) })
                 SubLine()
@@ -202,7 +204,7 @@ private fun Footnote(text: String) {
 }
 
 @Composable
-private fun PreferenceRow(
+internal fun PreferenceRow(
     title: String, icon: Glyph?, color: Color, summary: String = "",
     checked: Boolean? = null, reduced: Boolean = false,
     change: ((Boolean) -> Unit)? = null, action: (() -> Unit)? = null,

@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">密码证件夹</string>
+    <string name="widget_quick_title">快捷入口</string>
+    <string name="widget_week_title">近期安排</string>
+    <string name="widget_month_title">月度收支</string>
 </resources>
 

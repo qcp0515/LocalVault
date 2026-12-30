@@ -221,7 +221,7 @@ class VaultContentViewModel @Inject constructor(
 
     fun copyEntry(id: String) = viewModelScope.launch {
         try {
-            repository.get(id)?.use { entry ->
+            requireNotNull(repository.get(id)).use { entry ->
                 if (session.state.value is VaultState.Unlocked) copy(entry.password.toString(Charsets.UTF_8))
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -232,12 +232,16 @@ class VaultContentViewModel @Inject constructor(
         val chars = generator.generate(options)
         return try { chars.concatToString() } finally { chars.fill('\u0000') }
     }
-    fun copy(password: String) {
+    fun copy(password: String) = copyField(password, "已复制密码")
+    fun copyAccount(account: String) = copyField(account, "已复制账号")
+    fun copyDocumentNumber(number: String) = copyField(number, "已复制证件号")
+
+    private fun copyField(value: String, confirmation: String) {
         if (session.state.value !is VaultState.Unlocked) return
         try {
-            clipboard.copy(password)
+            clipboard.copy(value)
             feedback.success()
-            confirm("已复制")
+            confirm(confirmation)
         } catch (_: SecurityException) {
             report("系统暂不允许访问剪贴板，请返回应用后重试。")
         }

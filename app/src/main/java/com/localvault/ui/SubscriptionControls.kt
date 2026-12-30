@@ -74,7 +74,13 @@ internal fun SubSheet(
             }
         }
     } }
-    if (controller != null) SideEffect { controller.finish = finish }
+    // Local function references can compare equal even when they capture different
+    // form values. Keep the actual callback from the last successful composition.
+    val latestOk = remember { mutableStateOf(ok, referentialEqualityPolicy()) }
+    SideEffect {
+        latestOk.value = ok
+        if (controller != null) controller.finish = finish
+    }
     val cancelAction: () -> Unit = {
         if (cancel.isNotBlank() && !closing) {
             if (confirmDiscard) dismiss() else finish(dismiss)
@@ -118,7 +124,9 @@ internal fun SubSheet(
                         Text(title,Modifier.weight(1f).semantics { heading() },fontWeight = FontWeight.SemiBold,
                             fontSize = 17.sp,textAlign = TextAlign.Center)
                         if (ok == null) Spacer(Modifier.width(64.dp)) else
-                            TextButton(onClick = { if (finishOnOk) finish(ok) else ok() },enabled = enabled && !closing) {
+                            TextButton(onClick = {
+                                latestOk.value?.let { confirm -> if (finishOnOk) finish(confirm) else confirm() }
+                            },enabled = enabled && !closing) {
                                 Text(done,color = if (enabled) subBlue else subDim,fontSize = 16.sp,fontWeight = FontWeight.SemiBold)
                             }
                     }
@@ -127,6 +135,7 @@ internal fun SubSheet(
                 }
             }
         }
+        DialogNoticeHost()
         }
     }
 }

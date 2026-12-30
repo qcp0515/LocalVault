@@ -55,7 +55,7 @@ internal fun LockPage(ui: GateUiState, opening: Boolean, bioEnabled: Boolean, au
                 fontSize = if (compact) 22.sp else 27.sp, lineHeight = 32.sp, letterSpacing = (-.6).sp,
                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             key(ui.needsSetup, ui.inputEpoch) {
-                PinForm(ui, busy, biometricAvailable, { biometric(false) }, gate::submit, diameter)
+                PinForm(ui, busy, biometricAvailable, { biometric(false) }, gate::submit, diameter, gate.feedback::pinKey)
             }
         }
     }
@@ -63,7 +63,7 @@ internal fun LockPage(ui: GateUiState, opening: Boolean, bioEnabled: Boolean, au
 
 @Composable
 private fun PinForm(ui: GateUiState, busy: Boolean, biometricAvailable: Boolean,
-    biometric: () -> Unit, onSubmit: (CharArray) -> Unit, diameter: Dp) {
+    biometric: () -> Unit, onSubmit: (CharArray) -> Unit, diameter: Dp, pinKey: () -> Unit) {
     val focus = LocalFocusManager.current
     val palette = MaterialTheme.colorScheme
     // Never save PIN input in Bundle state. inputEpoch discards both strings on pause.
@@ -142,14 +142,18 @@ private fun PinForm(ui: GateUiState, busy: Boolean, biometricAvailable: Boolean,
                                         VaultIcon(Glyph.BIOMETRIC, "使用指纹或面部识别", Modifier.size(33.dp))
                                     }
                                 }
-                            12 -> IconButton({ pin = pin.dropLast(1) }, Modifier.size(diameter),
+                            12 -> IconButton({ pin = pin.dropLast(1); pinKey() }, Modifier.size(diameter),
                                 enabled = enabled && pin.isNotEmpty()) {
                                 VaultIcon(Glyph.BACK, "退格", Modifier.size(28.dp))
                             }
                             else -> {
                                 val digit = if (n == 11) 0 else n
-                                Surface(onClick = { if (pin.length < 64) pin += digit.toString() },
-                                    modifier = Modifier.size(diameter), enabled = enabled,
+                                Surface(onClick = {
+                                    if (pin.length < 64) {
+                                        pin += digit.toString()
+                                        pinKey()
+                                    }
+                                }, modifier = Modifier.size(diameter), enabled = enabled && pin.length < 64,
                                     shape = CircleShape, color = palette.surfaceContainer, contentColor = palette.onSurface) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(digit.toString(), fontSize = if (diameter < 60.dp) 23.sp else 28.sp,

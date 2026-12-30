@@ -92,6 +92,7 @@ fun VaultHome(
     var showPin by remember { mutableStateOf(false) }
     var icons by navigation.library
     var generator by remember { mutableStateOf(false) }
+    HandleWidgetLaunch(selectTab, navigation.calendar) { generator = true }
     val importUri by model.importUri.collectAsStateWithLifecycle()
     val density=LocalDensity.current
     val showDock=WindowInsets.ime.getBottom(density)==0

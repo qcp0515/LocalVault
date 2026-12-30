@@ -15,12 +15,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Inject
 
-internal enum class Cue { SUCCESS, FAILURE, TAB }
+internal enum class Cue { SUCCESS, FAILURE, TAB, PIN }
 
 internal fun Cue.effect(sdk: Int): Int = when (this) {
     Cue.SUCCESS -> if (sdk >= 30) Haptics.CONFIRM else Haptics.VIRTUAL_KEY
     Cue.FAILURE -> if (sdk >= 30) Haptics.REJECT else Haptics.LONG_PRESS
     Cue.TAB -> if (sdk >= 34) Haptics.SEGMENT_TICK else Haptics.CLOCK_TICK
+    Cue.PIN -> Haptics.KEYBOARD_TAP
 }
 
 // A fast biometric unlock can overlap the system prompt's own tactile confirmation.
@@ -40,6 +41,7 @@ class VaultFeedback @Inject constructor(private val preferences: VaultPreference
     fun success() = send(Cue.SUCCESS)
     fun reject() = send(Cue.FAILURE)
     fun tick() = send(Cue.TAB)
+    fun pinKey() = send(Cue.PIN)
     fun biometricUnlocked(elapsed: Long) {
         if (needsAppConfirmation(elapsed)) success()
     }

@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -43,7 +44,23 @@ internal fun BoxScope.VaultNoticeHost(model: VaultContentViewModel, clearance: D
             containsText = true, containsControls = false) ?: duration)
         model.clearMessage(message)
     }
+    NoticeSurface(notice, clearance)
+}
+
+// Sheets and wallet details own separate Android windows. Only the focused
+// window renders and announces notices. The activity owns the single timeout.
+@Composable
+internal fun BoxScope.DialogNoticeHost() {
+    val notice by LocalContent.current.message.collectAsStateWithLifecycle()
+    val inset = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues()
+    NoticeSurface(notice, inset.calculateBottomPadding() + 20.dp)
+}
+
+@Composable
+private fun BoxScope.NoticeSurface(notice: VaultNotice?, clearance: Dp) {
+    if (!LocalWindowInfo.current.isWindowFocused) return
     AnimatedContent(notice, label = "notice", contentAlignment = Alignment.BottomCenter,
+        contentKey = { it?.text },
         modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp).padding(bottom = clearance),
         transitionSpec = {
             (fadeIn(tween(130)) + slideInVertically(tween(180)) { it / 3 })

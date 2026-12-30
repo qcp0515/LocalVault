@@ -1,0 +1,19 @@
+<resources>
+    <color name="widget_sky">#F4FAFF</color>
+    <color name="widget_middle">#E2EEFF</color>
+    <color name="widget_violet">#E9E5FF</color>
+    <color name="widget_edge">#BFFFFFFF</color>
+    <color name="widget_glass">#BCFFFFFF</color>
+    <color name="widget_glass_end">#66FFFFFF</color>
+    <color name="widget_ink">#112443</color>
+    <color name="widget_muted">#465B7C</color>
+    <color name="widget_accent">#174DAD</color>
+    <color name="widget_today_ink">#FFFFFF</color>
+    <color name="widget_mark">#C7DFFF</color>
+    <color name="widget_mark_edge">#8AB2E9</color>
+    <color name="widget_ripple">#243568CA</color>
+    <color name="widget_ic_blue">#075BD8</color>
+    <color name="widget_ic_cyan">#007C93</color>
+    <color name="widget_ic_indigo">#3D4AC5</color>
+    <color name="widget_ic_purple">#713ACB</color>
+</resources>

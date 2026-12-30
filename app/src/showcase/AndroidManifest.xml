@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application android:label="卡片实验室" tools:replace="android:label">
+        <receiver android:name=".ui.QuickWidget" tools:node="remove"/>
+        <receiver android:name=".ui.WeekWidget" tools:node="remove"/>
+        <receiver android:name=".ui.MonthWidget" tools:node="remove"/>
         <activity android:name=".MainActivity" tools:node="remove"/>
         <activity android:name=".ui.FillActivity" tools:node="remove"/>
         <service android:name=".data.autofill.VaultFillService" tools:node="remove"/>

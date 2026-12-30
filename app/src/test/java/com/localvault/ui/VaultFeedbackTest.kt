@@ -35,6 +35,7 @@ class VaultFeedbackTest {
     }
 
     @Test fun distinctResultsAndVersionSpecificTick() {
+        for (sdk in 28..36) assertEquals(HapticFeedbackConstants.KEYBOARD_TAP, Cue.PIN.effect(sdk))
         for (sdk in 28..36) assertNotEquals(Cue.SUCCESS.effect(sdk), Cue.FAILURE.effect(sdk))
         assertEquals(HapticFeedbackConstants.VIRTUAL_KEY, Cue.SUCCESS.effect(28))
         assertEquals(HapticFeedbackConstants.LONG_PRESS, Cue.FAILURE.effect(29))

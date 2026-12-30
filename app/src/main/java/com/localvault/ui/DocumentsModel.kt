@@ -31,6 +31,8 @@ internal data class DocumentInfo(
     val notes: String = "",
     val custom: List<Pair<String,String>> = emptyList(),
     val pages: List<DocPage> = emptyList(),
+    val cardColor: String = "",
+    val cardInk: CardInk = CardInk.AUTO,
 ) {
     override fun toString() = "DocumentInfo(REDACTED)"
     val twoSides get() = type in listOf("身份证","港澳通行证","驾驶证","行驶证","银行卡","信用卡","学生证")
@@ -65,6 +67,8 @@ internal data class DocumentInfo(
         return WalletRow(id,"doc",JSONObject().apply {
             put("title",if (draft) title else title.trim().ifEmpty { type })
             put("type",type)
+            if (cardColor.isNotEmpty()) put("cardColor",cardColor)
+            putCardInk(cardInk)
             put("owner",owner)
             put("number",number)
             put("due",due?.toString().orEmpty())
@@ -92,6 +96,8 @@ internal fun WalletRow.documentInfo(): DocumentInfo {
     val pages = j.optJSONArray("pages") ?: JSONArray()
     return DocumentInfo(
         title = j.optString("title"),type = j.optString("type","身份证"),owner = j.optString("owner","本人"),
+        cardColor = j.optString("cardColor").rgbColor()?.rgb().orEmpty(),
+        cardInk = j.cardInk(),
         number = j.optString("number"),due = runCatching { LocalDate.parse(j.optString("due")) }.getOrNull()
             ?.takeIf { it.year in 1..9999 },
         pin = j.optBoolean("pin"),order = j.optInt("order",Int.MAX_VALUE),alert = j.optBoolean("alert"),
@@ -109,22 +115,31 @@ internal fun WalletRow.documentInfo(): DocumentInfo {
     )
 }
 
+internal fun documentColor(type: String) = Color(when (type) {
+    "身份证" -> 0xFF396F95
+    "护照" -> 0xFFA12342
+    "港澳通行证" -> 0xFFB83B61
+    "驾驶证" -> 0xFF00845D
+    "行驶证" -> 0xFF007C80
+    "银行卡" -> 0xFF1B489A
+    "信用卡" -> 0xFF593EC5
+    "学生证" -> 0xFF35786F
+    "毕业证" -> 0xFF773B99
+    "资格证" -> 0xFFA96314
+    "租房合同" -> 0xFFB45230
+    "劳动合同" -> 0xFF385496
+    "保单" -> 0xFFBC4126
+    else -> 0xFF485372
+})
+
 internal fun docCard(row: WalletRow, hidden: Boolean): WalletCard {
     val doc = row.documentInfo()
-    val color = when (doc.type) {
-        "身份证","港澳通行证" -> 0xFF247DAC
-        "驾驶证","行驶证" -> 0xFF188174
-        "护照" -> 0xFF96314B
-        "银行卡","信用卡" -> 0xFF515278
-        "学生证","资格证","毕业证" -> 0xFF3F6DB9
-        "保单" -> 0xFFA06930
-        else -> 0xFF555C73
-    }
+    val color = doc.cardColor.rgbColor() ?: documentColor(doc.type)
     val title = doc.title.ifBlank { doc.type }
     val description = if (title == doc.type) doc.owner else "${doc.type} · ${doc.owner}"
     return WalletCard(row.id, title, description,doc.type,
         if (hidden) doc.masked else doc.number.ifEmpty { "—" },
-        if (doc.due == null) "" else "有效至",doc.due?.stamp() ?: "长期有效",Color(color))
+        if (doc.due == null) "" else "有效至",doc.due?.stamp() ?: "长期有效",color,doc.cardInk)
 }
 
 internal fun documentGlyph(type: String): Glyph = when (type) {

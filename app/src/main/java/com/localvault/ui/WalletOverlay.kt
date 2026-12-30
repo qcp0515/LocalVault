@@ -18,11 +18,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,10 +34,13 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -117,10 +124,11 @@ internal fun WalletOverlay(
         }
         val palette = MaterialTheme.colorScheme
         val density = LocalDensity.current
+        val pageDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
         val closing = flight.target == null
         val total = flight.total
         val normalization = total.coerceAtLeast(1f)
-        val ratio = flight[active.id] / normalization
+        val ratio = if (flight.settled) 1f else flight[active.id] / normalization
         val fraction = total.coerceIn(0f, 1f)
         // Reveal the list only in the final part of the return flight, after
         // all detail ink has faded away. Card position and velocity stay live.
@@ -143,7 +151,7 @@ internal fun WalletOverlay(
         LaunchedEffect(positioned, flight.target, flight.holding, flight.pulling, flight.settled, reduced) {
             if (positioned) flight.run(reduced) { closeAction() }
         }
-        LaunchedEffect(pager, pager.settledPage, ids, flight.settled, pager.isScrollInProgress) {
+        LaunchedEffect(pager, pager.settledPage, ids, flight.settled, pager.isScrollInProgress, active.id) {
             if (flight.target == active.id && ids.getOrNull(index) == active.id &&
                 flight.settled && !pager.isScrollInProgress && pager.settledPage != index) {
                 ids.getOrNull(pager.settledPage)?.let {
@@ -178,12 +186,24 @@ internal fun WalletOverlay(
             val moving = !flight.settled
             // A tiny residual bounce must not delay tapping details or paging.
             val ready = !closing && !flight.pulling && !flight.holding && (flight.settled || ratio >= .99f)
-            val extrasScroll = rememberScrollState()
-            val scrollShift = with(density) { if (short) extrasScroll.value.toDp() else 0.dp }
+            val aligned = detailReady(index, pager.currentPage, pager.settledPage, pager.isScrollInProgress)
+            val interactive = ready && aligned
+            val pages by remember(pager, reduced, ids) {
+                derivedStateOf {
+                    detailPages(pager.currentPage, pager.currentPageOffsetFraction, ids.lastIndex,
+                        reduced || !pager.isScrollInProgress)
+                }
+            }
+            fun distance(page: Int): Float = detailDistance(page, pager.currentPage,
+                if (reduced || !pager.isScrollInProgress) 0f else pager.currentPageOffsetFraction)
+            val extrasScroll = key(active.id) { rememberScrollState() }
+            val scrollShift = with(density) {
+                if (short && extrasScroll.value > 0) extrasScroll.value.toDp() * detailWeight(distance(index)) else 0.dp
+            }
             val weights = if (moving) ids.indices.filter { flight[ids[it]] > 0f } else listOf(index)
             fun plane(i: Int): Plane {
                 val from = deckY + step * i
-                val focus = flight[ids[i]] / normalization
+                val focus = if (flight.settled && i == index) 1f else flight[ids[i]] / normalization
                 var above = 0f
                 var below = 0f
                 var cascade = 0f
@@ -232,8 +252,9 @@ internal fun WalletOverlay(
             // Transparent Compose nodes remain touchable. Remove their hit targets
             // as soon as closing starts, including app linking and delete.
             if (positioned) {
-            val block = if (ready) Modifier else Modifier
-                .clearAndSetSemantics { }.pointerInput(Unit) {
+            val block = if (interactive) Modifier else Modifier
+                .clearAndSetSemantics { }.focusProperties { canFocus = false }
+                .onPreviewKeyEvent { true }.pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                     }
@@ -256,10 +277,9 @@ internal fun WalletOverlay(
                     active.rightLabel.isNotBlank() || active.rightValue.isNotBlank() -> "订阅详情"
                     else -> "密码详情"
                 }, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1)
-                TextButton(onClick = { if (ready) edit() }, modifier = Modifier.widthIn(min = 48.dp),
+                TextButton(onClick = { if (interactive) edit() }, modifier = Modifier.widthIn(min = 48.dp),
                     contentPadding = PaddingValues(4.dp)) { Text("编辑", fontSize = 16.sp) }
             }
-            LaunchedEffect(active.id) { extrasScroll.scrollTo(0) }
             val headroom = if (short) landing else landing + expanded
             // On short landscape windows the face and fields share a scroll container.
             Column(Modifier.then(block).fillMaxSize().padding(top = headroom, bottom = bottom)
@@ -267,14 +287,35 @@ internal fun WalletOverlay(
                     alpha = fields
                     renderEffect = detailBlur
                     translationY = (1f - ratio) * 38.dp.toPx()
-                }.verticalScroll(extrasScroll)) {
+                }.verticalScroll(extrasScroll, enabled = interactive).offset {
+                    // Ease a scrolled record back to its top as it leaves. A
+                    // cancelled drag returns to exactly the previous position.
+                    IntOffset(0, (extrasScroll.value * (1f - detailWeight(distance(index)))).roundToInt())
+                }) {
                 if (short) Spacer(Modifier.height(expanded))
-                WalletDots(ids, index) { i ->
+                WalletDots(ids, pager.currentPage, { detailWeight(distance(it)) }) { i ->
                     scope.launch {
                         if (reduced) pager.scrollToPage(i) else pager.animateScrollToPage(i)
                     }
                 }
-                key(active.id) { details(active) }
+                // At most two live layers, driven directly by the same pager as
+                // the face. No second animation to queue or finish on reversal.
+                Box(Modifier.fillMaxWidth().clipToBounds()) {
+                    for (i in pages) key(ids[i]) {
+                        val preview = !aligned || i != index
+                        Box(Modifier.fillMaxWidth().graphicsLayer {
+                            val delta = if (reduced) 0f else distance(i)
+                            translationX = pageDirection * delta * (size.width + 12.dp.toPx())
+                            transformOrigin = TransformOrigin(.5f, 0f)
+                            scaleX = 1f - .025f * (1f - detailWeight(delta))
+                            scaleY = scaleX
+                        }) {
+                            CompositionLocalProvider(LocalWalletPreview provides preview) {
+                                details(cards[i])
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(22.dp))
             }
             }
@@ -288,10 +329,11 @@ internal fun WalletOverlay(
                         scaleX = front.scale
                         scaleY = front.scale
                     }
-                    .pointerInput(travel, reduced, active.id) {
+                    .pointerInput(travel, reduced, active.id, pager, index) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            if (flight.target == null || flight[active.id] < .99f || down.isConsumed) return@awaitEachGesture
+                            if (flight.target == null || flight[active.id] < .99f || down.isConsumed ||
+                                pager.isScrollInProgress || pager.currentPage != index) return@awaitEachGesture
                             val tracker = VelocityTracker()
                             tracker.addPosition(down.uptimeMillis, down.position)
                             var pulling = false
@@ -331,7 +373,7 @@ internal fun WalletOverlay(
                     }, pageSpacing = 12.dp, key = { ids[it] },
                     userScrollEnabled = ready) { i ->
                     WalletFace(cards[i], documents, Modifier.fillMaxSize()
-                        .clickable(enabled = ready, role = Role.Button, onClickLabel = "收起卡片",
+                        .clickable(enabled = interactive, role = Role.Button, onClickLabel = "收起卡片",
                             interactionSource = null, indication = null, onClick = close), logo,
                         infoAlpha = { if (i == index) front.info else 1f })
                 }
@@ -400,6 +442,7 @@ internal fun WalletOverlay(
                     }
                 })
             }
+            DialogNoticeHost()
         }
     }
 }

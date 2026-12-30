@@ -192,7 +192,7 @@ internal fun WalletDeck(
 }
 
 @Composable
-internal fun WalletDots(ids: List<String>, index: Int, go: (Int) -> Unit) {
+internal fun WalletDots(ids: List<String>, index: Int, weight: (Int) -> Float, go: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().height(if (ids.size == 1) 18.dp else 36.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         if (ids.size > 1) {
@@ -206,8 +206,9 @@ internal fun WalletDots(ids: List<String>, index: Int, go: (Int) -> Unit) {
                     contentDescription = "第 ${i + 1} 张，共 ${ids.size} 张"
                     selected = active
                 }.clickable { go(i) }, contentAlignment = Alignment.Center) {
-                    Spacer(Modifier.size(if (tiny) 4.dp else 7.dp).background(
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = if (active) 1f else .28f), CircleShape))
+                    Spacer(Modifier.size(if (tiny) 4.dp else 7.dp).graphicsLayer {
+                        alpha = .28f + .72f * weight(i)
+                    }.background(MaterialTheme.colorScheme.onSurface, CircleShape))
                 }
             }
         }

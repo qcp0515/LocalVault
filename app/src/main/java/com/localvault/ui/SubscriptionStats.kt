@@ -45,6 +45,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.launch
 
 private enum class StatPeriod(val title: String, val current: String, val empty: String) {
     MONTH("月度", "本月", "该月暂无支出"),
@@ -60,9 +61,10 @@ private class Expense(val sub: Sub, val payments: List<Paid>, val color: Color) 
     val total = payments.sumOf { it.amount }
 }
 
-private class Summary(val code: String, val expenses: List<Expense>, val forecast: BigDecimal) {
-    val total = expenses.sumOf { it.total }
-    val count = expenses.sumOf { it.payments.size }
+private class Summary(val totals: MoneyPeriod, val expenses: List<Expense>) {
+    val code get() = totals.code
+    val total get() = totals.paid
+    val count get() = expenses.sumOf { it.payments.size }
 }
 
 // Assign each record (not just each title) its own color across months and currencies.
@@ -73,30 +75,18 @@ private val chartPalette = listOf(
 private fun chartColor(index: Int) = chartPalette.getOrNull(index)
     ?: Color.hsv((index * 137.508f) % 360f, .58f + (index % 3) * .1f, .86f)
 
-// Never charge an unconfirmed renewal. Only forecasts include future dates.
-private fun summarize(items: List<Sub>, today: LocalDate, range: StatRange): List<Summary> {
-    val byCode = mutableMapOf<String, MutableList<Expense>>()
-    val forecasts = mutableMapOf<String, BigDecimal>()
-    val current = YearMonth.from(today)
-    val future = range.months.map { range.month.withMonth(it) }.filter { it >= current }
-    items.forEachIndexed { index, sub ->
-        sub.payments.filter { payment ->
-            payment.amount.signum() > 0 && payment.date.year == range.month.year && payment.date <= today &&
-                payment.date.monthValue in range.months
-        }.groupBy { it.code }.forEach { (code, payments) ->
-            byCode.getOrPut(code) { mutableListOf() }.add(Expense(sub, payments, chartColor(index)))
-        }
-        val schedule = sub.schedule
-        if (schedule.recurring && future.isNotEmpty()) {
-            val amount = sub.amount ?: return@forEachIndexed
-            val count = future.sumOf { month -> schedule.datesIn(month).count { it >= today } }
-            if (count > 0 && amount.signum() > 0) {
-                forecasts[sub.currency] = (forecasts[sub.currency] ?: BigDecimal.ZERO) + amount * count.toBigDecimal()
+private fun summarize(items: List<Pair<String,Sub>>, today: LocalDate, range: StatRange): List<Summary> {
+    val from = range.month.withMonth(range.months.first).atDay(1)
+    val to = range.month.withMonth(range.months.last).atEndOfMonth()
+    val expenses = mutableMapOf<String, MutableList<Expense>>()
+    items.forEachIndexed { index, (_, s) ->
+        s.payments.filter { it.amount.signum() > 0 && it.date in from..to }.groupBy { it.code }
+            .forEach { (code, records) ->
+                expenses.getOrPut(code) { mutableListOf() }.add(Expense(s, records, chartColor(index)))
             }
-        }
     }
-    return (byCode.keys + forecasts.keys).sorted().map { code ->
-        Summary(code, byCode[code].orEmpty().sortedByDescending { it.total }, forecasts[code] ?: BigDecimal.ZERO)
+    return items.events(from,to,today).moneyPeriods().map {
+        Summary(it,expenses[it.code].orEmpty().sortedByDescending { expense -> expense.total })
     }
 }
 
@@ -119,7 +109,7 @@ private fun PeriodPicker(value: StatPeriod, reduced: Boolean, change: (StatPerio
                     if (selected) MaterialTheme.colorScheme.onSurface else subDim, tween(if (reduced) 0 else 170),label = "周期文字")
                 Box(Modifier.weight(1f).selectable(
                     selected = selected, interactionSource = remember { MutableInteractionSource() },
-                    indication = null, role = Role.Tab, onClick = { change(period) },
+                    indication = null, role = Role.Tab, onClick = { if (!selected) change(period) },
                 ).heightIn(min = 37.dp).padding(vertical = 6.dp),contentAlignment = Alignment.Center) {
                     Text(period.title,color = tint,fontSize = 15.sp,fontWeight = FontWeight.SemiBold)
                 }
@@ -194,10 +184,11 @@ private class MonthBar(expenses: List<Expense>, month: Int) {
 private fun AnnualChart(summary: Summary?, year: Int, today: LocalDate, select: (Int) -> Unit) {
     val bars = remember(summary) { (1..12).map { MonthBar(summary?.expenses.orEmpty(), it) } }
     val highest = bars.maxOf { it.total }
-    val peak = highest.toFloat()
+    val peak = maxOf(highest, summary?.totals?.lines?.filter { it.type == EventType.REFUND }?.groupBy { it.day.monthValue }
+        ?.values?.maxOfOrNull { entries -> entries.sumOf { it.amount ?: BigDecimal.ZERO } } ?: BigDecimal.ZERO).toFloat()
     // Retain the build 15 year-to-date denominator for the current year.
     val months = if (year == today.year) today.monthValue else 12
-    val mean = summary?.total?.divide(months.toBigDecimal(), 9, RoundingMode.HALF_UP) ?: BigDecimal.ZERO
+    val mean = summary?.totals?.net?.divide(months.toBigDecimal(), 9, RoundingMode.HALF_UP) ?: BigDecimal.ZERO
     val green = if (subNight) Color(0xFF48DD88) else Color(0xFF007A41)
     val grid = subDim.copy(alpha = .13f)
     val column = subDim.copy(alpha = .09f)
@@ -214,11 +205,11 @@ private fun AnnualChart(summary: Summary?, year: Int, today: LocalDate, select: 
             }
             Spacer(Modifier.width(6.dp))
             Column(Modifier.weight(1f)) {
-                Text("$monthlyRange 月均", color = subDim, fontSize = 12.sp)
+                Text("$monthlyRange 月均净支出", color = subDim, fontSize = 12.sp)
                 Text(mean.money(summary.code), color = green, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
             if (peak > 0f) Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text("单月最高", color = subDim, fontSize = 12.sp)
+                Text("最高实付", color = subDim, fontSize = 12.sp)
                 Text(highest.money(summary.code), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -234,15 +225,20 @@ private fun AnnualChart(summary: Summary?, year: Int, today: LocalDate, select: 
         Row(Modifier.fillMaxWidth()) {
             bars.forEachIndexed { index, bar ->
                 val month = index + 1
-                val amount = if (summary == null) "暂无支出" else bar.total.money(summary.code)
+                val refund = summary?.totals?.lines?.filter { it.type == EventType.REFUND && it.day.monthValue == month }?.sumOf { it.amount ?: BigDecimal.ZERO } ?: BigDecimal.ZERO
+                val amount = if (summary == null) "暂无支出" else "实付 " + bar.total.money(summary.code) + "，退款 " + refund.money(summary.code)
                 Column(Modifier.weight(1f).clip(barShape)
                     .semantics { contentDescription = "${month}月，$amount" }
                     .clickable(onClickLabel = "查看月度明细") { select(month) },
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth(.70f).height(132.dp).background(column, barShape),
                         contentAlignment = Alignment.BottomCenter) {
+                        if (refund.signum() > 0 && peak > 0f) {
+                            Box(Modifier.align(Alignment.BottomEnd).fillMaxHeight((refund.toFloat()/peak).coerceIn(0f,1f))
+                                .fillMaxWidth(.26f).background(Color(0xFFE37C5A),barShape))
+                        }
                         if (bar.total.signum() > 0 && peak > 0f) {
-                            Canvas(Modifier.fillMaxWidth().fillMaxHeight((bar.total.toFloat() / peak).coerceIn(0f, 1f))
+                            Canvas(Modifier.align(Alignment.BottomStart).fillMaxWidth(if (refund.signum()>0) .68f else 1f).fillMaxHeight((bar.total.toFloat() / peak).coerceIn(0f, 1f))
                                 .clip(barShape)) {
                                 var bottom = size.height
                                 bar.pieces.forEach { (color, value) ->
@@ -258,7 +254,7 @@ private fun AnnualChart(summary: Summary?, year: Int, today: LocalDate, select: 
                 }
             }
         }
-        if (peak > 0f) Canvas(Modifier.fillMaxWidth().height(132.dp)) {
+        if (peak > 0f && mean.signum()>0 && mean.toFloat()<=peak) Canvas(Modifier.fillMaxWidth().height(132.dp)) {
             val level = (size.height * (1f - mean.toFloat() / peak)).coerceIn(0f, size.height)
             drawLine(green, Offset(0f, level), Offset(size.width, level), 1.7.dp.toPx(), pathEffect = dash)
         }
@@ -273,14 +269,27 @@ private fun SummaryHeader(
     val end = lerp(subPanel, Color(0xFF5579CE), if (subNight) .14f else .06f)
     Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
         .background(Brush.linearGradient(listOf(start, end))).padding(18.dp)) {
-        val label = if (range.annual) "年度支出" else "月度支出"
-        Text("$label  ·  ${summary.code}", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        val text = summary.total.money(summary.code)
-        Text(text, Modifier.padding(vertical = 5.dp), fontSize = if (text.length > 13) 24.sp else 32.sp,
-            fontWeight = FontWeight.SemiBold, letterSpacing = (-.8).sp)
-        val forecast = if (summary.forecast.signum() > 0)
-            "  ·  预计续费 ${summary.forecast.money(summary.code)}" else ""
-        Text("${summary.count} 笔支付$forecast", fontSize = 14.sp, color = subDim)
+        val money = summary.totals
+        val label = (if (range.annual) "年度" else "月度") + (if (money.refunds.signum()>0) "净支出" else "已付")
+        Text("$label  ·  ${summary.code}",fontSize = 14.sp,color = subDim)
+        val text = money.net.money(summary.code)
+        Text(text,Modifier.padding(vertical = 5.dp),fontSize = if (text.length > 13) 24.sp else 32.sp,
+            fontWeight = FontWeight.SemiBold,letterSpacing = (-.9).sp)
+        Text(buildList {
+            add("${summary.count} 笔支付")
+            if (money.unknown > 0) add("${money.unknown} 笔待补金额")
+            if (money.refunds.signum()>0) add("已付 " + money.paid.money(summary.code))
+        }.joinToString("  ·  "),fontSize = 14.sp,color = subDim)
+        if (money.refunds.signum()>0) Text("已退款 " + money.refunds.money(summary.code),
+            color = Color(0xFFE37C5A),fontSize = 14.sp)
+        if (money.pending.isNotEmpty() || money.expected.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top=14.dp)) {
+            for ((title,lines) in listOf("待确认" to money.pending,"预计" to money.expected)) {
+                if (lines.isNotEmpty()) Column(Modifier.weight(1f)) {
+                    Text("$title · ${lines.size} 笔",color=subDim,fontSize=13.sp)
+                    Text(money.amountText(lines),fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+                }
+            }
+        }
         if (range.annual) AnnualChart(summary, range.month.year, today, select)
     }
 }
@@ -298,7 +307,7 @@ private fun ExpenseRow(expense: Expense, total: BigDecimal) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(expense.color, CircleShape))
                 Spacer(Modifier.width(6.dp))
-                Text(sub.title, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOf(sub.title,sub.planName).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(expense.total.money(expense.payments.first().code), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
             Box(Modifier.fillMaxWidth().height(5.dp).background(subDim.copy(alpha = .14f), CircleShape)) {
@@ -311,22 +320,56 @@ private fun ExpenseRow(expense: Expense, total: BigDecimal) {
 }
 
 @Composable
-internal fun SubscriptionStats(rows: List<WalletRow>, close: () -> Unit) {
-    val today = LocalDate.now()
-    var range by remember { mutableStateOf(StatRange(StatPeriod.MONTH, YearMonth.from(today))) }
-    val subscriptions = remember(rows) { rows.sortedBy { it.id }.map { it.subscription() } }
+internal fun SubscriptionStats(rows: List<WalletRow>, today: LocalDate, initial: YearMonth,
+    goTo: (LocalDate) -> Unit, close: () -> Unit) {
+    val feedback = LocalContent.current.feedback
+    var selected by remember { mutableStateOf<MoneyPeriod?>(null) }
+    var purchase by remember { mutableStateOf<WalletRow?>(null) }
+    var range by remember { mutableStateOf(StatRange(StatPeriod.MONTH, initial)) }
+    val subscriptions = remember(rows) { rows.sortedBy { it.id }.map { it.id to it.subscription() } }
     val reduced = LocalRows.current.find { it.id == "prefs" }?.fields()?.optBoolean("reduced") == true
     SubSheet("订阅统计", close, cancel = "关闭") {
-        PeriodPicker(range.period, reduced) { range = range.copy(period = it) }
+        PeriodPicker(range.period, reduced) { feedback.tick(); range = range.copy(period = it) }
         SubPeriodNavigator(range.month, range.annual, range.period.current,
             onCurrent = { range = range.copy(month = YearMonth.from(today)) }
         ) { range = range.copy(month = it) }
         Crossfade(targetState = range, modifier = Modifier.fillMaxWidth().weight(1f, false).height(470.dp),
             animationSpec = tween(if (reduced) 0 else 180), label = "切换统计") { target ->
-            val summaries = remember(subscriptions, today, target) { summarize(subscriptions, today, target) }
+            val summaries by produceState<List<Summary>?>(null, subscriptions, today, target) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { summarize(subscriptions,today,target) }
+            }
+            val snapshot = summaries ?: return@Crossfade
+            val missing = remember(subscriptions, target, today) {
+                subscriptions.mapNotNull { (id, sub) ->
+                    val day = sub.unrecordedPurchase ?: return@mapNotNull null
+                    if (day <= today && day.year == target.month.year && day.monthValue in target.months)
+                        Triple(id, sub, day) else null
+                }.sortedByDescending { it.third }
+            }
+            var showAllMissing by remember(target) { mutableStateOf(false) }
             val selectMonth: (Int) -> Unit = { range = StatRange(StatPeriod.MONTH, target.month.withMonth(it)) }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
-                if (summaries.isEmpty()) item {
+                if (missing.isNotEmpty()) {
+                    item {
+                        Text("待补首购 · 未计入支出", Modifier.padding(start = 4.dp,bottom = 8.dp),
+                            fontWeight = FontWeight.SemiBold,fontSize = 15.sp)
+                    }
+                    items(if (showAllMissing) missing else missing.take(2)) { (id, sub, day) ->
+                        SubGroup {
+                            SubSelect(day.stamp().takeLast(5),listOf(sub.title,sub.planName,"补记")
+                                .filter(String::isNotBlank).joinToString(" · ")) {
+                                purchase = rows.firstOrNull { it.id == id }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (missing.size > 2) item {
+                        SubSelect(if (showAllMissing) "收起" else "查看全部待补首购","${missing.size} 笔") {
+                            showAllMissing = !showAllMissing
+                        }
+                    }
+                }
+                if (snapshot.isEmpty() && missing.isEmpty()) item {
                     SubGroup {
                         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(target.period.empty, color = subDim, fontSize = 15.sp)
@@ -334,15 +377,56 @@ internal fun SubscriptionStats(rows: List<WalletRow>, close: () -> Unit) {
                         }
                     }
                 }
-                summaries.forEach { summary ->
+                snapshot.forEach { summary ->
                     item {
-                        SummaryHeader(summary, target, today, selectMonth)
+                        Box(Modifier.clip(MaterialTheme.shapes.extraLarge).clickable(onClickLabel = "查看收支明细") {
+                            selected = summary.totals
+                        }) { SummaryHeader(summary, target, today, selectMonth) }
+                        SubSelect("收支明细", "${summary.totals.lines.size} 项") { selected = summary.totals }
                         if (summary.expenses.isNotEmpty()) Text("支出占比",
                             Modifier.padding(top = 20.dp, start = 4.dp, bottom = 4.dp),
                             fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
                     items(summary.expenses) { expense -> ExpenseRow(expense, summary.total) }
                     item { Spacer(Modifier.height(14.dp)) }
+                }
+            }
+        }
+    }
+    purchase?.let { source ->
+        val model = LocalContent.current
+        val scope = rememberCoroutineScope()
+        var busy by remember(source) { mutableStateOf(false) }
+        var error by remember(source) { mutableStateOf<String?>(null) }
+        val original = remember(source) { source.subscription() }
+        PurchaseForm(original,busy,error,{ if (!busy) purchase = null }) { updated, exit, message ->
+            if (busy) return@PurchaseForm
+            if (source !in rows) {
+                error = "记录已变更，请返回后重新核对"
+                return@PurchaseForm
+            }
+            busy = true
+            scope.launch {
+                if (model.putRow(updated.saved(source.id))) {
+                    feedback.success()
+                    model.confirm(message)
+                    if (exit != null) exit.finish { purchase = null } else purchase = null
+                } else {
+                    busy = false
+                    error = "保存失败，原记录已保留"
+                }
+            }
+        }
+    }
+    selected?.let { period ->
+        SubSheet("收支明细 · " + period.code, { selected = null },cancel="关闭") {
+            LazyColumn(Modifier.weight(1f,false)) {
+                items(period.lines.reversed()) { line ->
+                    SubSelect(line.day.stamp().takeLast(5) + " · " + line.label,
+                        line.sub.title + "  " + line.text) {
+                        selected = null
+                        goTo(line.day)
+                    }
                 }
             }
         }

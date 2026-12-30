@@ -29,7 +29,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZonedDateTime
 
@@ -93,28 +92,58 @@ private fun postReminder(
     }
 }
 
+internal fun Sub.reminderRules(today:LocalDate): List<Pair<ReminderRule,ReminderKind>> = buildList {
+    if (!alert || archived || missingDue || !unit.timed || renewal == Renewal.PAUSED || renewal == Renewal.ENDED)
+        return@buildList
+    val lead = days.toIntOrNull()?.takeIf { it in 0..9999 } ?: return@buildList
+    fun once(date:LocalDate,kind:ReminderKind) {
+        if (date>=today) ReminderRule.create(Schedule(BillingUnit.DAY,1,Renewal.STOP,date),lead)?.let { add(it to kind) }
+    }
+    expiry?.let { once(it,when(renewal) {
+        Renewal.TRIAL -> ReminderKind.TRIAL_END
+        Renewal.FREE -> ReminderKind.FREE
+        else -> ReminderKind.STOP
+    }) }
+    // Only anonymous dates and categories enter the locked-device schedule.
+    // Closed plan windows keep the original short-month rule and stop at their boundary.
+    val omitted = (covered + retries.keys).filter { it >= today }
+    for (window in prior + currentPlan) {
+        val series = window.schedule
+        val first = series.due ?: continue
+        if (!series.recurring || window.until<=today || first>=window.until) continue
+        if (series.renewal==Renewal.TRIAL) {
+            if (first !in omitted) once(first,ReminderKind.CONVERT)
+        } else {
+            val skip = omitted.filterTo(mutableSetOf()) { it>=first && it<window.until && series.upcoming(it)==it }
+            ReminderRule.create(series,lead,window.until.takeIf { it <= lastBillDate },skip)
+                ?.takeIf { it.nextDue(today)!=null }?.let { add(it to ReminderKind.RENEW) }
+        }
+    }
+    retries.forEach { (bill,retry) -> if (billAt(bill)!=null) once(retry,ReminderKind.RETRY) }
+}
+
 private fun extractRules(rows: List<WalletRow>): Map<ReminderRule, Set<ReminderKind>> {
-    val enabled = rows.firstOrNull { it.kind == "prefs" && it.id == "prefs" }
-        ?.let { JSONObject(it.content).optBoolean("reminders", true) } ?: true
+    val enabled = rows.firstOrNull { it.kind=="prefs" && it.id=="prefs" }?.fields()?.optBoolean("reminders",true) ?: true
     if (!enabled) return emptyMap()
-    return rows.asSequence()
-        .filter { !it.id.startsWith("draft:") && (it.kind == "sub" || it.kind == "doc") }
-        .mapNotNull { row ->
-            runCatching {
-                val data = JSONObject(row.content)
-                if (!data.optBoolean("alert")) return@runCatching null
-                val date = LocalDate.parse(data.optString("due"))
-                require(date.year in 1..9999)
-                val schedule = if (row.kind == "doc") Schedule(BillingUnit.DAY, 1, Renewal.STOP, date)
-                    else Schedule(BillingUnit.valueOf(data.getString("unit")), data.getInt("interval"),
-                        Renewal.valueOf(data.getString("renewal")), date, data.optInt("anchor", date.dayOfMonth))
-                val rule = ReminderRule.create(schedule, data.optInt("days", if (row.kind == "doc") 30 else 3))
-                    ?: return@runCatching null
-                val kind = if (row.kind == "doc") ReminderKind.DOCUMENT
-                    else ReminderKind.forSubscription(schedule.renewal) ?: return@runCatching null
-                rule to kind
-            }.getOrNull()
-        }.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+    val today=LocalDate.now()
+    val plans=mutableMapOf<ReminderRule,MutableSet<ReminderKind>>()
+    for(row in rows) {
+        if(row.id.startsWith("draft:")) continue
+        runCatching {
+            if(row.kind=="sub") row.subscription().reminderRules(today).forEach { (rule,kind) ->
+                plans.getOrPut(rule) { mutableSetOf() }.add(kind)
+            } else if(row.kind=="doc") {
+                val data=row.fields()
+                if(data.optBoolean("alert")) {
+                    val date=LocalDate.parse(data.getString("due"))
+                    if(date>=today && date.year<=9999) ReminderRule.create(
+                        Schedule(BillingUnit.DAY,1,Renewal.STOP,date),data.optInt("days",30)
+                    )?.let { plans.getOrPut(it) { mutableSetOf() }.add(ReminderKind.DOCUMENT) }
+                }
+            }
+        }
+    }
+    return plans
 }
 
 // Use one inexact system alarm with no payload. Both the UI and receiver dispatch

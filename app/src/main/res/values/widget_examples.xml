@@ -1,0 +1,21 @@
+<resources>
+    <string name="widget_action_password">密码</string>
+    <string name="widget_action_document">证件</string>
+    <string name="widget_action_sub">订阅</string>
+    <string name="widget_action_generate">生成器</string>
+    <string name="widget_upcoming">近期安排</string>
+    <string name="widget_pending_example">待确认 2 笔</string>
+    <string name="widget_next_bill">今天　待确认</string>
+    <string name="widget_next_due">6/4　证件到期</string>
+    <string name="widget_overview">6 月 · 订阅概览</string>
+    <string name="widget_net_example">已付 6 笔</string>
+    <string name="widget_expected_example">预计 3 笔</string>
+    <string name="widget_refresh">解锁刷新</string>
+    <string name="widget_day_example_0">一\n1</string>
+    <string name="widget_day_example_1">二\n2</string>
+    <string name="widget_day_example_2">三\n3</string>
+    <string name="widget_day_example_3">四\n4</string>
+    <string name="widget_day_example_4">五\n5</string>
+    <string name="widget_day_example_5">六\n6</string>
+    <string name="widget_day_example_6">日\n7</string>
+</resources>

@@ -91,6 +91,10 @@ internal fun DocumentsEditor(
             SubGroup {
                 SubSelect("证件类型",doc.type) { field = DocumentField.TYPE }
                 SubLine()
+                DocumentColorRow(doc.cardColor,doc.cardInk,doc.title,doc.type) { color,ink ->
+                    doc = doc.copy(cardColor = color,cardInk = ink)
+                }
+                SubLine()
                 SubInput("名称",doc.title,doc.type,length = 128) { doc = doc.copy(title = it); error = null }
                 SubLine()
                 SubSelect("归属人",doc.owner) { field = DocumentField.OWNER }
