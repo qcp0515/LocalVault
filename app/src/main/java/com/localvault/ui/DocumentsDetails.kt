@@ -32,10 +32,7 @@ internal fun DocumentsDetails(row: WalletRow, model: VaultContentViewModel, clos
         if (busy) return
         busy = true
         scope.launch {
-            error = if (model.putRow(next.saved(row.id))) {
-                model.feedback.success()
-                null
-            } else "更新失败，请重试"
+            error = if (model.putRow(next.saved(row.id))) null else "更新失败，请重试"
             busy = false
         }
     }

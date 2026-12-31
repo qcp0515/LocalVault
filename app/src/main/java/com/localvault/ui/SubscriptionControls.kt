@@ -2,7 +2,6 @@ package com.localvault.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -162,8 +161,8 @@ internal fun SubSelect(label: String, value: String, tap: (() -> Unit)? = null) 
 
 @Composable
 internal fun SubToggle(label: String, checked: Boolean, enabled: Boolean = true, change:(Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(checked,interactionSource=null,indication=null,enabled=enabled,
-        role=Role.Switch,onValueChange=change).heightIn(min = 52.dp).padding(horizontal = 16.dp),
+    Row(Modifier.fillMaxWidth().vaultSwitch(checked, enabled, change = change)
+        .heightIn(min = 52.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label,Modifier.weight(1f),fontSize = 16.sp)
         PreferenceSwitch(checked)

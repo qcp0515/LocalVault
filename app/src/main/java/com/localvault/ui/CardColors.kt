@@ -142,7 +142,7 @@ private fun ColorChooser(
                     Text("恢复默认",color = if (custom) subBlue else subDim,fontSize = 14.sp)
                 }
             }
-            RgbControls(preview,hex) { pick(it) }
+            ColorControls(preview,hex) { pick(it) }
             if (hex.length != 6) Text("请输入六位色号",Modifier.padding(start = 12.dp),color = subDim,fontSize = 14.sp)
             else if (draftInk != CardInk.AUTO && cardPalette(preview,draftInk).lowContrast()) {
                 Text("文字与背景对比度较低",color = subDim,fontSize = 13.sp,modifier = Modifier.padding(start = 12.dp))
@@ -161,23 +161,33 @@ internal fun CardPalette.lowContrast(): Boolean {
 
 @Composable
 private fun CardInkPicker(value: CardInk, change: (CardInk) -> Unit) {
-    val feedback = LocalContent.current.feedback
-    val rows = LocalRows.current
-    val reduced = remember(rows) { rows.find { it.id == "prefs" }?.fields()?.optBoolean("reduced") == true }
     Row(Modifier.fillMaxWidth().padding(start=12.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(16.dp)) {
         Text("字体颜色",fontSize=16.sp)
-        Row(Modifier.weight(1f).selectableGroup().background(subPanel,CircleShape).padding(3.dp)) {
-            CardInk.entries.forEach { mode ->
-                val active = mode == value
-                val shade by animateColorAsState(if (active) subDim.copy(alpha=.17f) else Color.Transparent,
-                    tween(if (reduced) 0 else 140),label = "字体颜色")
-                Box(Modifier.weight(1f).clip(CircleShape).background(shade)
-                    .selectable(active,role = Role.RadioButton,onClick = {
-                        if (!active) { feedback.tick(); change(mode) }
-                    }).heightIn(min=42.dp).padding(vertical=6.dp),contentAlignment=Alignment.Center) {
-                    Text(mode.label,fontSize=15.sp,fontWeight=if (active) FontWeight.SemiBold else FontWeight.Normal)
-                }
+        ColorSegments(CardInk.entries,value,{ it.label },Modifier.weight(1f),change)
+    }
+}
+
+@Composable
+internal fun TwoWayPicker(left: String, right: String, second: Boolean, change: (Boolean) -> Unit) {
+    ColorSegments(listOf(false,true),second,{ if (it) right else left },Modifier.fillMaxWidth(),change)
+}
+
+@Composable
+private fun <T> ColorSegments(options: List<T>, value: T, label: (T) -> String, modifier: Modifier, change: (T) -> Unit) {
+    val feedback = LocalContent.current.feedback
+    val rows = LocalRows.current
+    val reduced = remember(rows) { rows.find { it.id == "prefs" }?.fields()?.optBoolean("reduced") == true }
+    Row(modifier.selectableGroup().background(subPanel,CircleShape).padding(3.dp)) {
+        options.forEach { mode ->
+            val active = mode == value
+            val shade by animateColorAsState(if (active) subDim.copy(alpha=.17f) else Color.Transparent,
+                tween(if (reduced) 0 else 140),label = "调色选项")
+            Box(Modifier.weight(1f).clip(CircleShape).background(shade)
+                .selectable(active,role = Role.RadioButton,onClick = {
+                    if (!active) { feedback.tick(); change(mode) }
+                }).heightIn(min=42.dp).padding(vertical=6.dp),contentAlignment=Alignment.Center) {
+                Text(label(mode),fontSize=15.sp,fontWeight=if (active) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }

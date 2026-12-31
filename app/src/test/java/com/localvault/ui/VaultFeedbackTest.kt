@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VaultFeedbackTest {
+    @Test fun switchesUseDirectionalEffectsWhenAvailableAndATickOnOlderAndroid() {
+        for (sdk in 28..36) {
+            val on = if (sdk >= 34) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.CLOCK_TICK
+            val off = if (sdk >= 34) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.CLOCK_TICK
+            assertEquals(on, switchEffect(true, sdk, haptics = true, hapticsControl = false))
+            assertEquals(off, switchEffect(false, sdk, haptics = true, hapticsControl = false))
+        }
+    }
+
+    @Test fun onlyFeedbackPreferenceItselfCanTickWhileMuted() {
+        for (sdk in 28..36) for (on in listOf(false, true)) {
+            assertNull(switchEffect(on, sdk, haptics = false, hapticsControl = false))
+            assertEquals(switchEffect(on, sdk, haptics = true, hapticsControl = false),
+                switchEffect(on, sdk, haptics = !on, hapticsControl = true))
+        }
+    }
+
     @Test fun sweepAndReverseTickAtEachTabWithoutAnExtraRelease() {
         val ticks = TabTicks(0)
         val positions = listOf(.08f, .3f, .6f, 1f, 1.7f, 2f, 1f, 0f)

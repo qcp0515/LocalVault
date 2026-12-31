@@ -3,5 +3,11 @@
     <string name="widget_quick_title">快捷入口</string>
     <string name="widget_week_title">近期安排</string>
     <string name="widget_month_title">月度收支</string>
+    <string name="widget_quick_light_title">快捷入口 · 浅色</string>
+    <string name="widget_quick_dark_title">快捷入口 · 深色</string>
+    <string name="widget_week_light_title">近期安排 · 浅色</string>
+    <string name="widget_week_dark_title">近期安排 · 深色</string>
+    <string name="widget_month_light_title">月度收支 · 浅色</string>
+    <string name="widget_month_dark_title">月度收支 · 深色</string>
 </resources>
 

@@ -68,14 +68,14 @@ internal fun SubscriptionDetails(
         }
         return true
     }
-    fun update(new: Sub, exit: SheetController? = null, message: String = "已更新") {
+    fun update(new: Sub, exit: SheetController? = null, message: String = "已更新", fromSwitch: Boolean = false) {
         if (!current()) return
         busy = true
         scope.launch {
             val saved = new.saved(row.id)
             if (model.putRow(saved)) {
                 error = null
-                model.feedback.success()
+                if (!fromSwitch) model.feedback.success()
                 model.confirm(message)
                 val finish = { action = null; busy = false }
                 if (exit != null) exit.finish(finish) else finish()
@@ -181,13 +181,13 @@ internal fun SubscriptionDetails(
             else SubSelect(s.startLabel,s.start?.stamp() ?: "未记录")
             if (s.canNotify) {
                 SubLine()
-                SubToggle(leadLabel(s.days.toIntOrNull() ?: 3) + "提醒",s.alert,!busy) { update(s.copy(alert = it)) }
+                SubToggle(leadLabel(s.days.toIntOrNull() ?: 3) + "提醒",s.alert,!busy) { update(s.copy(alert = it), fromSwitch = true) }
                 if (s.alert && !remindersAllowed(context)) {
                     SubLine()
                     SubSelect("系统通知未开启","前往设置") { runCatching { context.startActivity(reminderSettings(context)) } }
                 }
             }
-            if (!s.archived) { SubLine(); SubToggle("主要订阅",s.pin,!busy) { update(s.copy(pin = it)) } }
+            if (!s.archived) { SubLine(); SubToggle("主要订阅",s.pin,!busy) { update(s.copy(pin = it), fromSwitch = true) } }
             if (s.account.isNotEmpty()) {
                 SubLine()
                 SubSelect("关联账号",accounts.find { it.id == s.account }?.subLinkLabel() ?: "账号已移除，请重新关联")

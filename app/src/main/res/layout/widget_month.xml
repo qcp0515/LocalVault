@@ -1,47 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root" style="@style/WidgetPanel"
-    android:foreground="@drawable/widget_touch">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="72" android:orientation="horizontal" android:baselineAligned="false">
-        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="63" android:orientation="vertical" android:paddingStart="3dp">
-            <TextView android:id="@+id/month_title" style="@style/WidgetText"
-                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="36"
-                android:drawableStart="@drawable/widget_paid" android:drawablePadding="6dp"
-                android:textColor="@color/widget_muted" android:text="@string/widget_overview" />
-            <TextView android:id="@+id/month_net" style="@style/WidgetText"
-                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="64"
-                android:autoSizeMaxTextSize="35sp" android:textStyle="bold" android:letterSpacing="-0.025"
-                android:text="@string/widget_net_example" />
-            <TextView android:id="@+id/month_detail" style="@style/WidgetText"
-                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="31"
-                android:autoSizeMaxTextSize="12sp" android:textColor="@color/widget_muted"
-                android:visibility="gone" />
-        </LinearLayout>
-        <FrameLayout android:layout_width="0dp" android:layout_height="match_parent"
-            android:layout_weight="37">
-            <ImageView android:id="@+id/month_ring" android:layout_width="match_parent"
-                android:layout_height="match_parent" android:importantForAccessibility="no"
-                android:src="@drawable/widget_ring" android:scaleType="fitCenter" />
-            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
-                android:gravity="center" android:weightSum="100" android:orientation="horizontal">
-                <LinearLayout android:layout_width="0dp" android:layout_weight="60" android:layout_height="match_parent"
-                    android:gravity="center" android:weightSum="100" android:orientation="vertical">
-                    <TextView android:id="@+id/month_count" style="@style/WidgetText"
-                        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="25"
-                        android:gravity="center" android:textStyle="bold" android:autoSizeMinTextSize="7dp"
-                        android:autoSizeMaxTextSize="14sp" android:text="@string/widget_count_example" />
-                </LinearLayout>
-            </LinearLayout>
-        </FrameLayout>
-    </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="28" android:orientation="horizontal" android:paddingHorizontal="3dp"
-        android:baselineAligned="false">
-        <TextView android:id="@+id/month_pending" style="@style/WidgetMetric"
-            android:layout_marginEnd="8dp" android:drawableStart="@drawable/widget_pending" android:text="@string/widget_pending_example" />
-        <TextView android:id="@+id/month_expected" style="@style/WidgetMetric"
-            android:drawableStart="@drawable/widget_expected" android:text="@string/widget_expected_example" />
-    </LinearLayout>
-</LinearLayout>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:theme="@style/LvWidgetLight">
+    <include layout="@layout/widget_month_content" />
+</FrameLayout>

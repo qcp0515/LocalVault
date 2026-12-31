@@ -144,23 +144,35 @@ private fun ColorSheet(paper: Boolean, letter: String, source: InitialColors, cl
         Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) { Sample(letter,preview,64) }
-            RgbControls(color,hex) {
+            ColorControls(color,hex) {
                 hex = it
                 it.rgbColor()?.let { parsed -> color = parsed }
             }
+            if (hex.length != 6) Text("请输入六位色号",Modifier.padding(start = 12.dp),color = subDim,fontSize = 14.sp)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RgbControls(color: Color, hex: String, change: (String) -> Unit) {
+internal fun ColorControls(color: Color, hex: String, change: (String) -> Unit) {
+    var rgb by remember { mutableStateOf(false) }
+    var last by remember { mutableStateOf(PickerHsv.from(color)) }
+    val hsv = last.matching(color)
+    SideEffect { last = hsv }
+    TwoWayPicker("色板","RGB",rgb) { rgb = it }
     SubGroup {
-        listOf("红","绿","蓝").forEachIndexed { index,label ->
+        if (!rgb) {
+            Spectrum(hsv) { next ->
+                val changed = next.color != last.color
+                last = next
+                if (changed || hex.length != 6) change(next.color.rgb())
+            }
+        } else listOf("红","绿","蓝").forEachIndexed { index,label ->
             val shift = (2-index)*8
             val channel = (color.toArgb() ushr shift) and 255
             fun replace(value: Int) = Color((color.toArgb() and (255 shl shift).inv()) or (value shl shift))
-            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),
+            Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(horizontal=16.dp),
                 horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(label,fontSize=15.sp,color=subDim)
                 Slider(value=channel.toFloat(), valueRange=0f..255f,

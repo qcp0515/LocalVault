@@ -1,0 +1,20 @@
+<resources>
+    <style name="LvWidgetDark">
+        <item name="lvWidgetSurface">#191A1E</item>
+        <item name="lvWidgetInk">#FAFAFC</item>
+        <item name="lvWidgetMuted">#B7BBC6</item>
+        <item name="lvWidgetAccent">#7EBAFF</item>
+        <item name="lvWidgetTodayInk">#071C37</item>
+        <item name="lvWidgetMark">#253D5C</item>
+        <item name="lvWidgetRipple">#24BEDAFF</item>
+        <item name="lvWidgetIcBlue">#77B9FF</item>
+        <item name="lvWidgetIcCyan">#53DCC6</item>
+        <item name="lvWidgetIcIndigo">#B2A2FF</item>
+        <item name="lvWidgetIcPurple">#FFB657</item>
+        <item name="lvWidgetBlueBg">#193655</item>
+        <item name="lvWidgetCyanBg">#103E38</item>
+        <item name="lvWidgetIndigoBg">#362E52</item>
+        <item name="lvWidgetPurpleBg">#4C331B</item>
+    </style>
+    <color name="widget_dark_neutral">#383B44</color>
+</resources>

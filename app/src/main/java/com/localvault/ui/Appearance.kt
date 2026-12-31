@@ -11,7 +11,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -145,7 +144,7 @@ internal fun Appearance(
                     change = { toggle("reduced", it) })
                 SubLine()
                 PreferenceRow("振动反馈", Glyph.PHONE, Color(0xFF26A4AB), checked = settings.haptics,
-                    reduced = reduced, change = { model.haptics(it) })
+                    reduced = reduced, hapticsControl = true, change = { model.haptics(it) })
                 SubLine()
                 PreferenceRow("密码生成器", Glyph.SPARK, Color(0xFFED8B20), action = generate)
                 SubLine()
@@ -207,10 +206,11 @@ private fun Footnote(text: String) {
 internal fun PreferenceRow(
     title: String, icon: Glyph?, color: Color, summary: String = "",
     checked: Boolean? = null, reduced: Boolean = false,
+    hapticsControl: Boolean = false,
     change: ((Boolean) -> Unit)? = null, action: (() -> Unit)? = null,
 ) {
     val interaction = when {
-        checked != null && change != null -> Modifier.toggleable(checked, interactionSource = null, indication = null, role = Role.Switch, onValueChange = change)
+        checked != null && change != null -> Modifier.vaultSwitch(checked, hapticsControl = hapticsControl, change = change)
         action != null -> Modifier.clickable(role = Role.Button, onClick = action)
         else -> Modifier
     }

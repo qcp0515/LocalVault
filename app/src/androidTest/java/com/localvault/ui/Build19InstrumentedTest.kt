@@ -69,7 +69,8 @@ class Build19InstrumentedTest {
                 if(name=="month") assertTrue(view.findViewById<TextView>(R.id.month_net).text.contains("42"))
                 if(name=="week") {
                     assertTrue(view.findViewById<View>(R.id.day0).isClickable)
-                    assertEquals("今天  待确认  Spotify  ¥12.00",view.findViewById<TextView>(R.id.event_text0).text.toString())
+                    assertEquals("待确认  ¥12.00  Spotify",view.findViewById<TextView>(R.id.event_text0).text.toString())
+                    assertEquals("今天",view.findViewById<TextView>(R.id.event_date0).text.toString())
                 }
                 if(name=="quick") assertTrue(view.findViewById<View>(R.id.quick_generate).isClickable)
                 for(width in listOf(260,355)) {

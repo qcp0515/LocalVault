@@ -1,19 +1,36 @@
 <resources>
-    <color name="widget_surface">#FFFFFF</color>
-    <color name="widget_ink">#17191F</color>
-    <color name="widget_muted">#606573</color>
-    <color name="widget_accent">#1165C4</color>
-    <color name="widget_today_ink">#FFFFFF</color>
-    <color name="widget_mark">#E4F0FF</color>
-    <color name="widget_ripple">#1F1466C5</color>
-    <color name="widget_ic_blue">#116BDB</color>
-    <color name="widget_ic_cyan">#008273</color>
-    <color name="widget_ic_indigo">#6052CF</color>
-    <color name="widget_ic_purple">#C56514</color>
-    <color name="widget_blue_bg">#E6F1FF</color>
-    <color name="widget_cyan_bg">#DCF7F0</color>
-    <color name="widget_indigo_bg">#EEEBFF</color>
-    <color name="widget_purple_bg">#FFF1DC</color>
+    <attr name="lvWidgetSurface" format="color" />
+    <attr name="lvWidgetInk" format="color" />
+    <attr name="lvWidgetMuted" format="color" />
+    <attr name="lvWidgetAccent" format="color" />
+    <attr name="lvWidgetTodayInk" format="color" />
+    <attr name="lvWidgetMark" format="color" />
+    <attr name="lvWidgetRipple" format="color" />
+    <attr name="lvWidgetIcBlue" format="color" />
+    <attr name="lvWidgetIcCyan" format="color" />
+    <attr name="lvWidgetIcIndigo" format="color" />
+    <attr name="lvWidgetIcPurple" format="color" />
+    <attr name="lvWidgetBlueBg" format="color" />
+    <attr name="lvWidgetCyanBg" format="color" />
+    <attr name="lvWidgetIndigoBg" format="color" />
+    <attr name="lvWidgetPurpleBg" format="color" />
+    <style name="LvWidgetLight">
+        <item name="lvWidgetSurface">#FFFFFF</item>
+        <item name="lvWidgetInk">#17191F</item>
+        <item name="lvWidgetMuted">#606573</item>
+        <item name="lvWidgetAccent">#1165C4</item>
+        <item name="lvWidgetTodayInk">#FFFFFF</item>
+        <item name="lvWidgetMark">#E4F0FF</item>
+        <item name="lvWidgetRipple">#1F1466C5</item>
+        <item name="lvWidgetIcBlue">#116BDB</item>
+        <item name="lvWidgetIcCyan">#008273</item>
+        <item name="lvWidgetIcIndigo">#6052CF</item>
+        <item name="lvWidgetIcPurple">#C56514</item>
+        <item name="lvWidgetBlueBg">#E6F1FF</item>
+        <item name="lvWidgetCyanBg">#DCF7F0</item>
+        <item name="lvWidgetIndigoBg">#EEEBFF</item>
+        <item name="lvWidgetPurpleBg">#FFF1DC</item>
+    </style>
     <color name="widget_paid">#247DFA</color>
     <color name="widget_pending">#FFA32B</color>
     <color name="widget_expected">#9674F9</color>

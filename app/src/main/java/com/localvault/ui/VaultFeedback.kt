@@ -2,9 +2,13 @@ package com.localvault.ui
 
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.core.view.HapticFeedbackConstantsCompat as Haptics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -22,6 +26,39 @@ internal fun Cue.effect(sdk: Int): Int = when (this) {
     Cue.FAILURE -> if (sdk >= 30) Haptics.REJECT else Haptics.LONG_PRESS
     Cue.TAB -> if (sdk >= 34) Haptics.SEGMENT_TICK else Haptics.CLOCK_TICK
     Cue.PIN -> Haptics.KEYBOARD_TAP
+}
+
+internal fun switchEffect(on: Boolean, sdk: Int, haptics: Boolean, hapticsControl: Boolean): Int? = when {
+    !haptics && !hapticsControl -> null
+    sdk < 34 -> Haptics.CLOCK_TICK
+    on -> Haptics.TOGGLE_ON
+    else -> Haptics.TOGGLE_OFF
+}
+
+// The whole row is one switch. Only user input requests feedback, never recomposition,
+// the animated thumb, a database refresh or a confirmation dialog's result.
+@Composable
+internal fun Modifier.vaultSwitch(
+    checked: Boolean,
+    enabled: Boolean = true,
+    hapticsControl: Boolean = false,
+    indication: Indication? = null,
+    change: (Boolean) -> Unit,
+): Modifier {
+    val feedback = LocalContent.current.feedback
+    val view = LocalView.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return toggleable(checked, interactionSource = null, indication = indication, enabled = enabled, role = Role.Switch) { on ->
+        if (enabled && on != checked) {
+            // Use the pressed window before changing the feedback preference itself.
+            if (view.isAttachedToWindow && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                switchEffect(on, Build.VERSION.SDK_INT, feedback.enabled, hapticsControl)?.let {
+                    view.performHapticFeedback(it)
+                }
+            }
+            change(on)
+        }
+    }
 }
 
 // A fast biometric unlock can overlap the system prompt's own tactile confirmation.

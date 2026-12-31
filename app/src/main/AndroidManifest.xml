@@ -19,23 +19,41 @@
         android:supportsRtl="true">
         <provider android:name=".ui.DocumentsShareProvider" android:authorities="${applicationId}.document-share"
             android:exported="false" android:grantUriPermissions="true"/>
-        <receiver android:name=".ui.QuickWidget" android:exported="false" android:label="@string/widget_quick_title">
+        <receiver android:name=".ui.QuickWidget" android:exported="false" android:label="@string/widget_quick_light_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick"/>
         </receiver>
-        <receiver android:name=".ui.WeekWidget" android:exported="false" android:label="@string/widget_week_title">
+        <receiver android:name=".ui.WeekWidget" android:exported="false" android:label="@string/widget_week_light_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_week"/>
         </receiver>
-        <receiver android:name=".ui.MonthWidget" android:exported="false" android:label="@string/widget_month_title">
+        <receiver android:name=".ui.MonthWidget" android:exported="false" android:label="@string/widget_month_light_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_month"/>
+        </receiver>
+        <receiver android:name=".ui.DarkQuickWidget" android:exported="false" android:label="@string/widget_quick_dark_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_dark"/>
+        </receiver>
+        <receiver android:name=".ui.DarkWeekWidget" android:exported="false" android:label="@string/widget_week_dark_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_week_dark"/>
+        </receiver>
+        <receiver android:name=".ui.DarkMonthWidget" android:exported="false" android:label="@string/widget_month_dark_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_month_dark"/>
         </receiver>
         <receiver android:name=".ui.ReminderReceiver" android:exported="false">
             <intent-filter>
