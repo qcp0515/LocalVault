@@ -35,6 +35,8 @@ internal data class Paid(
     val plan: String = "", val changes: List<String> = emptyList(),
     val priorExpiry: LocalDate? = null, val newExpiry: LocalDate? = null,
     val priorPurchase: PurchaseState? = null,
+    // True for a billing boundary, false for an independent end date. Legacy receipts have no marker.
+    val billingExpiry: Boolean? = null,
 ) {
     val bills get() = listOfNotNull(bill) + extraBills
     override fun toString() = "Paid(REDACTED)"
@@ -43,6 +45,7 @@ internal data class Paid(
 internal data class UnknownPaid(
     val date: LocalDate, val code: String, val bills: List<LocalDate>, val id: String = transactionId(),
     val label: String = "续费", val plan: String = "",
+    val newExpiry: LocalDate? = null,
 )
 
 internal data class Refund(val paymentId: String, val date: LocalDate, val code: String, val amount: BigDecimal)
@@ -56,6 +59,12 @@ internal data class PlanWindow(
 internal data class QuotaPurchase(val start: LocalDate?, val total: String, val measure: String,
                                   val finished: LocalDate?, val depleted: Boolean)
 internal val lastBillDate: LocalDate = LocalDate.of(9999,12,31)
+
+// Only a fresh editor uses this preset. Legacy rows and drafts retain their stored schedule.
+internal fun newSubscription(today: LocalDate, currency: String) = Sub(
+    start = today, unit = BillingUnit.DAY, interval = "30", due = today.plusDays(30),
+    anchor = today.dayOfMonth, currency = currency,
+)
 
 internal data class Sub(
     val title: String = "",

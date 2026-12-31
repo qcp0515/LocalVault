@@ -13,7 +13,7 @@ android {
         applicationId = "com.localvault"
         minSdk = 28
         targetSdk = 36
-        versionCode = 20
+        versionCode = 22
         versionName = "2.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

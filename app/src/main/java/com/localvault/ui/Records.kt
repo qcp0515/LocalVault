@@ -217,7 +217,7 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
         byId[id]?.let{ r->when(tab){
             0->AccountDetails(r.account!!,model,onClose)
             1->DocumentsDetails(r.row,model,onClose)
-            else->SubscriptionDetails(r.row,model,entries,onClose,target=if (id==detail) focus else null)
+            else->SubscriptionDetails(r.row,model,entries,onClose,today,target=if (id==detail) focus else null)
         }}
     }
     FrostedPage(title, actions = {
@@ -333,9 +333,14 @@ internal fun Records(tab:Int,entries:List<EntrySummary>,list:LazyListState,clear
         }
     }
     detail?.let{ id->byId[id]?.let{ r->
-        SubSheet(title+"详情",{detail=null; focus=null},ok={editor=id},cancel="关闭",done="编辑"){
+        val target = focus.takeIf { tab == 2 }
+        val face = remember(r,target,today) {
+            if (target == null) r.card else r.row.subscription().calendarCard(r.card,target,today)
+        }
+        SubSheet(title+"详情",{detail=null; focus=null},ok={editor=id},cancel="关闭",
+            done=if (target?.paymentId != null) "编辑订阅" else "编辑"){
             Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                WalletFace(r.card,tab==1,Modifier.fillMaxWidth().height(if(tab==1)200.dp else if(tab==0)145.dp else 169.dp),
+                WalletFace(face,tab==1,Modifier.fillMaxWidth().height(if(tab==1)200.dp else if(tab==0)145.dp else 169.dp),
                     {_,m->RecordLogo(r,tab,m)})
                 info(id){detail=null; focus=null}
             }

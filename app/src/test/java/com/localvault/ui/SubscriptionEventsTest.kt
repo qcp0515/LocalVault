@@ -110,6 +110,95 @@ class SubscriptionEventsTest {
         assertEquals(jan.plusMonths(3),restored.nextDue(feb))
     }
 
+    @Test fun scheduledBoundariesDoNotProduceExtraExpiryEventsAfterPaymentOrCancellation() {
+        val paid = plan.withPaymentSnapshots().record(listOf(feb),feb,"CNY",BigDecimal.TEN,feb)
+        val today = mar.plusDays(3)
+        for (s in listOf(paid,paid.stop(today,today))) {
+            assertEquals(listOf(EventType.PAID),period(s,feb,today).map { it.type })
+            assertEquals(EventType.PENDING,period(s,mar,today).single { it.day == mar }.type)
+        }
+    }
+
+    @Test fun cancellingOrPausingBeforeTheFirstBillDoesNotLeaveAPhantomExpiry() {
+        val start = jan.withDayOfMonth(1)
+        val bill = feb.withDayOfMonth(1)
+        val first = plan.copy(start = start,due = bill,anchor = 1,paid = emptyList())
+            .record(emptyList(),start,"CNY",BigDecimal.TEN,start,"首购")
+        val legacy = first.copy(paid = first.paid.map { it.copy(billingExpiry = null) })
+        for (s in listOf(first,legacy,legacy.withPaymentSnapshots())) {
+            val cancelOn = start.plusDays(9)
+            val stopped = s.stop(jan,cancelOn.plusDays(1))
+            val paused = s.stop(cancelOn,cancelOn,pause = true)
+            assertTrue(stopped.prior.isEmpty())
+            assertTrue(paused.prior.isEmpty())
+            val today = bill.plusDays(1)
+            assertTrue(period(stopped,bill,today).isEmpty())
+            assertTrue(period(paused,bill,today).isEmpty())
+            assertEquals(jan,period(stopped,jan,today).single { it.type == EventType.EXPIRY }.day)
+        }
+    }
+
+    @Test fun correctingFirstDebitDateDoesNotTurnTheFirstBillIntoAnExpiry() {
+        val start = jan.withDayOfMonth(1)
+        val bill = feb.withDayOfMonth(1)
+        val first = plan.copy(start = start,due = bill,anchor = 1,paid = emptyList())
+            .record(emptyList(),start,"CNY",BigDecimal.TEN,start,"首购")
+        for (s in listOf(first,first.copy(paid = first.paid.map { it.copy(billingExpiry = null) }))) {
+            val changed = s.correct(s.paid.single().id,start.plusDays(1),"CNY",BigDecimal.TEN,emptyList(),bill)
+            assertEquals(start,changed.start)
+            assertEquals(bill,changed.paid.single().newExpiry)
+            assertEquals(EventType.PENDING,period(changed,bill,bill.plusDays(1)).single().type)
+        }
+    }
+
+    @Test fun resumingAutomaticBillingPreservesTheOriginalManualEntitlement() {
+        val first = plan.copy(renewal = Renewal.MANUAL,paid = emptyList())
+            .record(emptyList(),jan,"CNY",BigDecimal.TEN,jan,"首购")
+        val legacy = first.copy(paid = first.paid.map { it.copy(billingExpiry = null) })
+        for (s in listOf(first,legacy,legacy.withPaymentSnapshots())) {
+            val today = feb.plusDays(9)
+            val resumed = s.restore(today,Renewal.AUTO)
+            val end = period(resumed,feb,today).single()
+            assertEquals(EventType.EXPIRY,end.type)
+            assertEquals(first.paid.single().id,end.paymentId)
+            assertEquals(today,resumed.nextBill(today)?.date)
+        }
+    }
+
+    @Test fun detachedLegacyBillGainsAnIndependentEndWithoutLosingItsBillLink() {
+        val bill = LocalDate.of(2026,11,18)
+        val due = bill.plusMonths(1)
+        val end = due.minusDays(1)
+        val today = due.plusDays(1)
+        val receipt = Paid(bill,"CNY",BigDecimal.TEN,bill,id = "old-0")
+        val old = plan.copy(start = bill.minusMonths(1),due = due,anchor = 18,paid = listOf(receipt))
+        assertNull(old.billExpiry(receipt.bills))
+        val enteredOn21 = old.copy(paid = listOf(receipt.copy(newExpiry = end)))
+        val enteredOn22 = old.withPaymentExpiry(receipt.id,end)
+        for (s in listOf(enteredOn21,enteredOn22)) {
+            val events = period(s,end,today)
+            val event = events.single { it.type == EventType.EXPIRY }
+            assertEquals(end,event.day)
+            assertEquals(receipt.id,s.paymentSelection(event.focus())?.id)
+            assertEquals(due,events.single { it.type == EventType.PENDING }.day)
+            assertEquals(BigDecimal.ZERO,events.moneyPeriods().single().paid)
+            assertEquals(bill,s.paid.single().bill)
+        }
+        val boundary = old.copy(paid = listOf(receipt.copy(newExpiry = due)))
+        assertEquals(EventType.PENDING,period(boundary,due,today).single().type)
+    }
+
+    @Test fun manualRenewalKeepsHistoricalExpirySeparateFromNewRemindersAndStatistics() {
+        val p = Paid(feb.minusDays(1),"CNY",BigDecimal.ONE,label = "手动续费",priorExpiry = feb,newExpiry = mar)
+        val s = plan.copy(renewal = Renewal.MANUAL,due = mar,paid = plan.paid + p).withPaymentSnapshots()
+        val today = feb.plusDays(1)
+        val events = period(s,feb,today)
+        assertEquals(plan.paid.single().id,events.single { it.type == EventType.EXPIRY }.paymentId)
+        assertEquals(BigDecimal.ONE,events.moneyPeriods().single().net)
+        assertEquals(mar,s.reminderRules(today).single().first.nextDue(today))
+        assertEquals(1,period(s,mar,mar.plusDays(1)).size)
+    }
+
     @Test fun refundsKeepTheirMonthEvenAfterArchiving() {
         val s = plan.refund(plan.paid.single().id,feb,BigDecimal("3"),feb).archive(feb)
         assertEquals(BigDecimal("-3"),period(s,feb,mar).moneyPeriods().single().net)

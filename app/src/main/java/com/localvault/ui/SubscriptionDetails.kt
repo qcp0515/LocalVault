@@ -21,19 +21,18 @@ import com.localvault.domain.subscription.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-private enum class Action { REMOVE, RENEW, QUOTA, REOPEN, STOP, HISTORY, PENDING, MORE, ARCHIVE, PAUSE, EXTEND, BUY, MANUAL }
+private enum class Action { REMOVE, RENEW, QUOTA, REOPEN, STOP, HISTORY, RECEIPT, PENDING, MORE, ARCHIVE, PAUSE, EXTEND, BUY, MANUAL }
 internal typealias SubSave = (Sub,SheetController?,String) -> Unit
 
 @Composable
 internal fun SubscriptionDetails(
     row: WalletRow, model: VaultContentViewModel, accounts: List<EntrySummary>, close: () -> Unit,
-    target: CalendarFocus? = null,
+    today: LocalDate, target: CalendarFocus? = null,
 ) = key(row.id) {
     val s = remember(row.content) { row.subscription() }
     val rows = LocalRows.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val today = LocalDate.now()
     var action by remember { mutableStateOf<Action?>(null) }
     var selected by remember { mutableStateOf<Bill?>(null) }
     var snapshot by remember { mutableStateOf(row) }
@@ -43,11 +42,15 @@ internal fun SubscriptionDetails(
     val due = remember(s,today) { s.pendingPage(today,LocalDate.MIN,1).firstOrNull() }
     val upcoming = remember(s,today) { s.preview(today.plusDays(1)) }
     val next = upcoming.firstOrNull()
-    val focusDay=target?.day
     val focusBill=target?.bill
     val focus = remember(s,focusBill) { focusBill?.let { s.billAt(it) } }
-    val focusedPayment = remember(s,target) { s.paid.find { it.id == target?.paymentId && it.date == focusDay } }
-    val latest = remember(s) { s.paid.maxByOrNull { it.date } }
+    val payment = remember(s,target) { s.paymentSelection(target) }
+    val historical = payment.takeIf { target?.paymentId != null }
+    var receiptId by remember { mutableStateOf<String?>(null) }
+    // A removed transaction must not quietly turn into another payment's detail.
+    LaunchedEffect(target,s,busy,action) {
+        if (!busy && action == null && target != null && !s.hasCalendarTarget(target)) close()
+    }
     val summary = remember(s) { s.netSummary() }
     var expanded by remember { mutableStateOf(false) }
     fun open(which: Action, bill: Bill? = null) {
@@ -86,32 +89,45 @@ internal fun SubscriptionDetails(
     val primary = when {
         s.archived -> "恢复归档" to Action.REOPEN
         focus != null -> "确认 ${focus.date.stamp()} 这期" to Action.RENEW
-        target?.paymentId != null -> "查看支付记录" to Action.HISTORY
         s.trialPending -> "确认结果" to Action.RENEW
         pending > 1 -> "处理待确认" to Action.PENDING
         pending == 1 -> "确认本期" to Action.RENEW
         s.fixedTerm -> "再次购买" to Action.BUY
         s.unit == BillingUnit.QUOTA -> if (s.quotaEnded) "再次购买" to Action.BUY else "记录用完" to Action.QUOTA
-        !s.unit.timed -> "查看购买记录" to Action.HISTORY
+        !s.unit.timed -> "再次购买" to Action.BUY
         s.missingDue -> "补充日期" to Action.REOPEN
         s.renewal == Renewal.MANUAL -> "记录续费" to Action.MANUAL
         s.renewal == Renewal.TRIAL -> "记录转付费" to Action.RENEW
+        s.renewal == Renewal.FREE -> "购买付费版" to Action.BUY
         s.renewal == Renewal.AUTO && next != null -> "记录续费" to Action.RENEW
         s.expired -> "重新开通" to Action.REOPEN
         else -> "恢复续订" to Action.REOPEN
     }
     Column(Modifier.fillMaxWidth(),verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SubGroup(Modifier.animateContentSize()) {
-            if (target?.paymentId != null && focusDay != null) {
-                SubSelect(focusDay.stamp(),focusedPayment?.let { "已付 " + it.amount.money(it.code) }
-                    ?: "查看交易") { open(Action.HISTORY) }
+            if (payment != null) {
+                SubSelect(payment.date.stamp(),payment.summary) {
+                    receiptId = payment.id
+                    open(Action.RECEIPT)
+                }
                 SubLine()
             }
-            if (pending > 0) {
+            if (pending > 0 && historical == null) {
                 SubSelect(if (s.trialPending) "待确认转付费" else "待确认","$pending 期") { open(Action.PENDING) }
                 SubLine()
             }
-            if (s.unit.timed) {
+            if (historical != null) {
+                when {
+                    historical.expiry != null || s.unit.timed ->
+                        SubSelect(s.expiryCaption(historical.expiry,today),historical.expiry?.stamp() ?: "未记录")
+                    s.unit == BillingUnit.LIFETIME -> SubSelect("终身买断","长期有效")
+                    else -> SubSelect("不限时流量包",historical.label)
+                }
+            } else if (focus != null) {
+                SubSelect(if (focus.failed) "重试日期" else "扣费日期",focus.day.stamp())
+                SubLine()
+                SubSelect("续费金额",focus.amount?.money(focus.code) ?: "待定")
+            } else if (s.unit.timed) {
                 val caption = when {
                     s.archived -> "已归档"
                     s.expired -> "已过期"
@@ -137,10 +153,6 @@ internal fun SubscriptionDetails(
                 SubLine()
                 SubSelect("用完日期",s.finished?.stamp() ?: if (s.quotaEnded) "已用完 · 日期未记录" else "尚未用完")
             } else SubSelect("终身买断","长期有效")
-            if (latest != null) {
-                SubLine()
-                SubSelect("上次实付","${latest.date.stamp()} · ${latest.amount.money(latest.code)}") { open(Action.HISTORY) }
-            }
         }
         Button({
             val bill = focus ?: if (s.trialPending) s.billAt(s.due) else due ?: next
@@ -161,9 +173,12 @@ internal fun SubscriptionDetails(
                 SubLine()
                 SubSelect("金额待补","${s.unknown.size} 笔") { open(Action.HISTORY) }
             }
-            if (s.planName.isNotBlank()) { SubLine(); SubSelect("套餐",s.planName) }
+            val plan = historical?.plan ?: focus?.plan?.ifBlank { s.planName } ?: s.planName
+            if (plan.isNotBlank()) { SubLine(); SubSelect("套餐",plan) }
             SubLine()
-            SubSelect(s.startLabel,s.start?.stamp() ?: "未记录")
+            if (historical != null)
+                SubSelect(if (historical.refunded) "退款日期" else "支付日期",historical.date.stamp())
+            else SubSelect(s.startLabel,s.start?.stamp() ?: "未记录")
             if (s.canNotify) {
                 SubLine()
                 SubToggle(leadLabel(s.days.toIntOrNull() ?: 3) + "提醒",s.alert,!busy) { update(s.copy(alert = it)) }
@@ -254,7 +269,8 @@ internal fun SubscriptionDetails(
         }
         Action.RENEW, Action.MANUAL, Action.BUY -> RenewalSheet(base,selected.takeIf { action == Action.RENEW },
             action == Action.MANUAL,action == Action.BUY,busy,error,cancel,saveChange)
-        Action.HISTORY -> SubscriptionHistory(base,target?.paymentId,busy,error,cancel,saveChange)
+        Action.HISTORY -> SubscriptionHistory(base,null,busy,error,cancel,saveChange,today)
+        Action.RECEIPT -> SubscriptionHistory(base,requireNotNull(receiptId),busy,error,cancel,saveChange,today)
         Action.REOPEN, Action.STOP, Action.PAUSE, Action.EXTEND -> PlanSheet(base,requireNotNull(action),busy,error,cancel,saveChange)
         null -> Unit
     }

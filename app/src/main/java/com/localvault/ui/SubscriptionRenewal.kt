@@ -148,7 +148,13 @@ internal fun RenewalSheet(
                     (changeDate || changePrice) && regular != null && next != null -> {
                         val plan = paid.copy(due = next,anchor = if (changeDate && !oneOff) next.dayOfMonth else s.anchor,
                             price = if (changePrice) input else s.price,currency = if (changePrice) currency else s.currency)
-                        paid.replan(plan,regular,resume)
+                        val revised = paid.replan(plan,regular,resume)
+                        // Changing a future debit must not rewrite an unrelated overdue period.
+                        if (changeDate && s.billExpiry(dates) == regular) {
+                            if (unknown) revised.copy(unknown = paid.unknown.dropLast(1) +
+                                paid.unknown.last().copy(newExpiry = next))
+                            else revised.copy(paid = paid.paid.dropLast(1) + paid.paid.last().copy(newExpiry = next))
+                        } else revised
                     }
                     else -> paid
                 }

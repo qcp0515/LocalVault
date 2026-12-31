@@ -3,8 +3,8 @@
     android:id="@+id/widget_root"
     style="@style/WidgetPanel"
     android:orientation="horizontal"
-    android:paddingHorizontal="5dp"
-    android:paddingVertical="1dp">
+    android:paddingHorizontal="8dp"
+    android:paddingVertical="0dp">
     <LinearLayout
         android:id="@+id/quick_password"
         style="@style/WidgetAction">
@@ -14,19 +14,19 @@
     <LinearLayout
         android:id="@+id/quick_document"
         style="@style/WidgetAction">
-        <ImageView style="@style/WidgetActionIcon" android:src="@drawable/widget_document" />
+        <ImageView style="@style/WidgetActionIcon" android:background="@drawable/widget_document_tile" android:src="@drawable/widget_document" />
         <TextView style="@style/WidgetActionName" android:text="@string/widget_action_document" />
     </LinearLayout>
     <LinearLayout
         android:id="@+id/quick_sub"
         style="@style/WidgetAction">
-        <ImageView style="@style/WidgetActionIcon" android:src="@drawable/widget_sub" />
+        <ImageView style="@style/WidgetActionIcon" android:background="@drawable/widget_sub_tile" android:src="@drawable/widget_sub" />
         <TextView style="@style/WidgetActionName" android:text="@string/widget_action_sub" />
     </LinearLayout>
     <LinearLayout
         android:id="@+id/quick_generate"
         style="@style/WidgetAction">
-        <ImageView style="@style/WidgetActionIcon" android:src="@drawable/widget_generate" />
+        <ImageView style="@style/WidgetActionIcon" android:background="@drawable/widget_generate_tile" android:src="@drawable/widget_generate" />
         <TextView style="@style/WidgetActionName" android:text="@string/widget_action_generate" />
     </LinearLayout>
 </LinearLayout>

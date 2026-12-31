@@ -1,13 +1,13 @@
-Third-party notices for LocalVault 2.1.0
+Third-party notices for LocalVault 2.1.0 (build 22)
 
 Offline service icons are included for identification. Product names,
 trademarks, emblems and logos remain the property of their respective
 owners. The MIT license for the project code does not grant rights to
 those marks. The source inventory is at
-https://github.com/qcp0515/LocalVault/blob/v2.1.0/app/src/main/assets/Brand-sources.md
+https://github.com/qcp0515/LocalVault/blob/v2.1.0-build22/app/src/main/assets/Brand-sources.md
 
 The inventory lists the publishers and China App Store pages for the
-258 app icons added in this release. Each publisher or rights holder
+258 app icons added in version 2.1.0 (build 20). Each publisher or rights holder
 retains its rights in the corresponding artwork.
 
 See app/src/main/assets/ for the licenses and disclaimers accompanying

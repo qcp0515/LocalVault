@@ -111,9 +111,17 @@ internal fun Sub.record(
     require(date <= today && bills.distinct().size == bills.size)
     require(value == null || parseAmount(value.toPlainString(),decimals(code)) != null)
     val items = bills.map { requireNotNull(billAt(it)) }
-    val name = items.firstOrNull()?.plan ?: planName
-    val result = if (value == null) copy(unknown = unknown + UnknownPaid(date,code,bills,label = label,plan = name))
-        else copy(paid = paid + Paid(date,code,value,bills.firstOrNull(),extraBills = bills.drop(1),label = label,plan = name))
+    val name = items.firstOrNull()?.plan?.ifBlank { planName } ?: planName
+    val until = billExpiry(bills)
+    val result = if (value == null) copy(unknown = unknown + UnknownPaid(date,code,bills,
+        label = label,plan = name,newExpiry = until))
+    else {
+        val payment = Paid(date,code,value,bills.firstOrNull(),extraBills = bills.drop(1),label = label,
+            plan = name,newExpiry = until)
+        val first = if (label == "首购" && bills.isEmpty()) firstExpiry(payment.copy(date = start ?: date)) else until
+        copy(paid = paid + payment.copy(newExpiry = first,
+            billingExpiry = first?.let { bills.isNotEmpty() || renewal == Renewal.AUTO }))
+    }
     val updated = result.copy(retries = retries - bills.toSet())
     return updated.convertTrialIfPaid(bills)
 }
@@ -168,7 +176,7 @@ internal fun Sub.refund(id: String, day: LocalDate, value: BigDecimal, today: Lo
 }
 
 internal fun Sub.correct(id: String, date: LocalDate, code: String, value: BigDecimal,
-                         bills: List<LocalDate>, today: LocalDate = LocalDate.now()): Sub {
+                         bills: List<LocalDate>, today: LocalDate = LocalDate.now(), until: LocalDate? = null): Sub {
     val p = paid.single { it.id == id }
     require(date <= today && parseAmount(value.toPlainString(),decimals(code)) != null)
     require(bills.distinct().size == bills.size && bills.all { it in p.bills || billAt(it) != null })
@@ -176,7 +184,9 @@ internal fun Sub.correct(id: String, date: LocalDate, code: String, value: BigDe
     val prior = "${p.date.stamp()} · ${p.amount.money(p.code)}" +
         if (p.bills.isEmpty()) "" else " · " + p.bills.joinToString { it.stamp() }
     val next = p.copy(date = date, code = code, amount = value, bill = bills.firstOrNull(),
-        extraBills = bills.drop(1), changes = p.changes + prior)
+        extraBills = bills.drop(1), changes = p.changes + prior,
+        newExpiry = if (p.bills == bills) p.newExpiry else billExpiry(bills),
+        billingExpiry = if (p.bills == bills) p.billingExpiry else true.takeIf { bills.isNotEmpty() })
     val corrected = copy(paid = paid.map {
         val before = it.priorPurchase
         when {
@@ -186,8 +196,16 @@ internal fun Sub.correct(id: String, date: LocalDate, code: String, value: BigDe
         }
     }, retries = retries - bills.toSet())
         .restoreDetached(p,p.bills - bills.toSet()).convertTrialIfPaid(bills)
-    return if (currentPurchase?.id == id && (!unit.timed || missingDue || date <= due))
-        corrected.copy(start = date,currency = code,price = value.toPlainString()) else corrected
+    // Check identity against the original timestamp before changing the first
+    // purchase. A manual plan's reference price is not the amount paid.
+    val updated = when {
+        currentPurchase?.id == id && (!unit.timed || activeReceipt(p) && (missingDue || date <= (until ?: due))) ->
+            corrected.copy(start = date,currency = code,price = value.toPlainString())
+        renewal == Renewal.MANUAL && p.label == "首购" && activeReceipt(p) && date <= (until ?: due) ->
+            corrected.copy(start = date)
+        else -> corrected
+    }
+    return if (until != null) updated.withPaymentExpiry(id,until) else updated
 }
 
 internal fun Sub.undoPayment(id: String): Sub {

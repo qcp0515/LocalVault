@@ -3,6 +3,7 @@ package com.localvault.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -14,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.localvault.domain.subscription.Renewal
 import com.localvault.domain.subscription.decimals
 import com.localvault.domain.subscription.parseAmount
+import java.math.BigDecimal
 import java.time.LocalDate
 
 private enum class HistoryEdit(val label: String) {
@@ -23,7 +25,7 @@ private enum class HistoryEdit(val label: String) {
 
 @Composable
 internal fun SubscriptionHistory(
-    s: Sub, paymentId: String?, busy: Boolean, error: String?, cancel: () -> Unit, save: SubSave,
+    s: Sub, paymentId: String?, busy: Boolean, error: String?, cancel: () -> Unit, save: SubSave, today: LocalDate,
 ) {
     var year by remember { mutableStateOf<Int?>(null) }
     var pickYear by remember { mutableStateOf(false) }
@@ -32,16 +34,19 @@ internal fun SubscriptionHistory(
     var edit by remember { mutableStateOf(if (unknown != null) HistoryEdit.FILL else null) }
     var undo by remember { mutableStateOf<String?>(null) }
     var removeRefund by remember { mutableStateOf<Refund?>(null) }
-    val exit = remember { SheetController() }
+    val direct = paymentId != null
+    val listState = rememberLazyListState()
     val years = remember(s) { (s.paid.map { it.date.year } + s.refunds.map { it.date.year } +
         s.unknown.map { it.date.year }).distinct().sortedDescending() }
     val entries = remember(s,year) {
         s.paid.filter { p -> year == null || p.date.year == year || s.refunds.any { it.paymentId == p.id && it.date.year == year } }
-            .sortedByDescending { it.date }
+            .asReversed().sortedByDescending { it.date }
     }
-    SubSheet("支付记录",cancel,{ selected = null; unknown = null; edit = HistoryEdit.ADD },
-        cancel = "关闭",done = "补录",enabled = !busy,controller = exit,confirmDiscard = busy) {
-        LazyColumn(Modifier.weight(1f,false),verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Direct receipts never create the list window. When drilling into a list,
+    // retain its scroll position and filter, and show just one sheet at a time.
+    if (!direct && selected == null && edit == null) SubSheet("支付记录",cancel,
+        { unknown = null; edit = HistoryEdit.ADD }, cancel = "关闭",done = "补录",enabled = !busy,confirmDiscard = busy) {
+        LazyColumn(Modifier.weight(1f,false),state = listState,verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 SubGroup {
                     SubSelect("已记录净支出",s.netSummary().ifBlank { "—" })
@@ -90,17 +95,24 @@ internal fun SubscriptionHistory(
     }
     if (pickYear) SubscriptionChoice("交易年份",listOf("" to "全部") + years.map { it.toString() to "${it} 年" },
         year?.toString().orEmpty(),{ pickYear = false },{ year = it.toIntOrNull(); pickYear = false })
-    selected?.let { item ->
+    if (edit == null) selected?.let { item ->
         val refunds = s.refunds.filter { it.paymentId == item.id }
-        SubSheet("支付明细",{ selected = null },cancel = "返回",confirmDiscard = busy) {
+        SubSheet("支付明细",{ if (!busy) { if (direct) cancel() else selected = null } },
+            cancel = if (direct) "关闭" else "返回",confirmDiscard = busy) {
             Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SubGroup {
                     SubSelect(item.label,item.amount.money(item.code))
                     SubLine()
                     SubSelect("实际支付日",item.date.stamp())
-                    item.newExpiry?.let { SubLine(); SubSelect("有效至",it.stamp()) }
+                    val expiry = s.paymentExpiry(item)
+                    if (expiry != null || s.unit.timed) {
+                        SubLine()
+                        if (expiry != null) SubSelect(s.expiryCaption(expiry,today),expiry.stamp())
+                        else SubSelect("有效至","补填日期") { edit = HistoryEdit.CORRECT }
+                    }
                     if (item.id.startsWith("purchase-v1-")) { SubLine(); SubSelect("来源","从旧版购买信息恢复") }
-                    if (item.plan.isNotBlank()) { SubLine(); SubSelect("套餐",item.plan) }
+                    val plan = s.paymentPlan(item)
+                    if (plan.isNotBlank()) { SubLine(); SubSelect("套餐",plan) }
                     if (item.bills.isNotEmpty()) {
                         SubLine()
                         SubSelect("对应账期",item.bills.joinToString("、") { it.stamp() })
@@ -134,7 +146,11 @@ internal fun SubscriptionHistory(
     }
     edit?.let { mode ->
         if (mode == HistoryEdit.PURCHASE) PurchaseForm(s,busy,error,{ edit = null },save)
-        else TransactionForm(s,mode,selected,unknown,busy,error,{ edit = null },{ undo = it },save)
+        else TransactionForm(s,mode,selected,unknown,busy,error,{
+            if (!busy) {
+                if (direct && mode == HistoryEdit.FILL) cancel() else edit = null
+            }
+        },{ undo = it },save)
     }
     undo?.let { id ->
         val skip = id.startsWith("skip:")
@@ -183,13 +199,32 @@ private fun TransactionForm(
     var picker by remember { mutableIntStateOf(0) }
     var stop by remember { mutableStateOf(false) }
     var end by remember { mutableStateOf(today) }
+    val originalExpiry = remember(s,old,unknown,purchase) {
+        when {
+            old != null -> s.paymentExpiry(old)
+            unknown != null -> unknown.newExpiry ?: s.billExpiry(unknown.bills)
+            purchase && s.fixedTerm && !s.missingDue -> s.due
+            else -> null
+        }
+    }
+    val showExpiry = (s.unit.timed || originalExpiry != null) &&
+        mode in setOf(HistoryEdit.ADD,HistoryEdit.PURCHASE,HistoryEdit.CORRECT,HistoryEdit.FILL)
+    var chosenExpiry by remember { mutableStateOf<LocalDate?>(null) }
+    val suggestedExpiry = if (bills != (old?.bills ?: unknown?.bills.orEmpty())) s.billExpiry(bills) else originalExpiry
+    val expiryIssue = chosenExpiry?.let { s.paymentExpiryError(old?.id.orEmpty(),it,date) }
     val amount = parseAmount(input,decimals(code))
     var attempted by remember { mutableStateOf(false) }
+    var saveIssue by remember(date,code,input,bills,chosenExpiry) { mutableStateOf<String?>(null) }
     val issue = when {
         purchase && (s.unrecordedPurchase == null || s.paid.any { it.date == date } || s.unknown.any { it.date == date }) ->
             "已有支付记录，请先核对明细"
         date > today -> "实际交易日不能晚于今天"
-        correction && s.currentPurchase?.id == item?.id && s.fixedTerm && !s.missingDue && date > s.due ->
+        expiryIssue != null -> expiryIssue
+        purchase && s.renewal == Renewal.ENDED && chosenExpiry?.isAfter(today) == true ->
+            "已过期的订阅到期日不能晚于今天"
+        correction && bills.isEmpty() && chosenExpiry == null && suggestedExpiry != null && date != old?.date && date > suggestedExpiry ->
+            "请同时更正有效期"
+        correction && chosenExpiry == null && s.currentPurchase?.id == item?.id && s.fixedTerm && !s.missingDue && date > s.due ->
             "购买日期不能晚于有效期"
         input.isBlank() -> "请填写金额"
         amount == null -> "请填写有效金额，$code 支持 ${decimals(code)} 位小数"
@@ -205,24 +240,49 @@ private fun TransactionForm(
             s.billAt(day) == null } -> "所选日期没有未结账期，请核对日期或取消关联"
         else -> null
     }
-    fun commit() {
-        attempted = true
-        if (issue != null || busy || amount == null) return
+    fun change(amount: BigDecimal): Sub {
         val updated = when (mode) {
             HistoryEdit.REFUND -> {
                 val next = s.refund(requireNotNull(item).id,date,amount,today)
                 if (stop) next.stop(end,today.plusDays(1)) else next
             }
-            HistoryEdit.CORRECT -> s.correct(requireNotNull(item).id,date,code,amount,bills,today)
+            HistoryEdit.CORRECT -> {
+                val p = requireNotNull(item)
+                if (p.date == date && p.code == code && p.amount.compareTo(amount) == 0 && p.bills == bills)
+                    chosenExpiry?.let { s.withPaymentExpiry(p.id,it) } ?: s
+                else s.correct(p.id,date,code,amount,bills,today,chosenExpiry)
+            }
             HistoryEdit.FILL -> {
                 val p = requireNotNull(unknown)
                 s.copy(unknown = s.unknown - p,paid = s.paid + Paid(date,code,amount,bills.firstOrNull(),p.id,p.label,
-                    bills.drop(1),p.plan))
+                    bills.drop(1),p.plan.ifBlank { s.planName },newExpiry = suggestedExpiry,
+                    billingExpiry = true.takeIf { bills.isNotEmpty() && suggestedExpiry != null }))
             }
             HistoryEdit.PURCHASE -> s.recordPurchase(date,code,amount,today)
             else -> s.record(bills,date,code,amount,today,if (mode == HistoryEdit.ADD) "补录" else mode.label)
         }
-        save(updated,exit,when (mode) {
+        return chosenExpiry?.takeUnless { correction }?.let { until ->
+            updated.withPaymentExpiry(updated.paid.last().id,until)
+        } ?: updated
+    }
+    fun commit() {
+        attempted = true
+        if (issue != null || busy || amount == null) return
+        val result = try {
+            change(amount)
+        } catch (_: IllegalArgumentException) {
+            // A corrected price/date can make a previously detached purchase
+            // the current purchase. Validate that new relationship before saving.
+            saveIssue = if (s.renewal == Renewal.ENDED && chosenExpiry?.isAfter(today) == true)
+                "已过期的订阅到期日不能晚于今天" else "请核对支付日期、有效期和对应账期"
+            return
+        }
+        if (correction && result === s) {
+            saveIssue = "请先修改支付信息或有效期"
+            return
+        }
+        saveIssue = null
+        save(result,exit,when (mode) {
             HistoryEdit.ADD -> "已补录 ${amount.money(code)}"
             HistoryEdit.PURCHASE -> "已补记首购 ${amount.money(code)}"
             HistoryEdit.REFUND -> "已记录退款"
@@ -232,7 +292,7 @@ private fun TransactionForm(
     val dateLabel = if (refund) "退款到账日" else "实际支付日"
     SubSheet(mode.label,cancel,{ commit() },done = if (busy) "保存中" else "确认",
         controller = exit,enabled = !busy,confirmDiscard = busy) {
-        val problem = if (attempted || input.isNotBlank()) issue ?: error else error
+        val problem = if (attempted || input.isNotBlank()) issue ?: saveIssue ?: error else error
         problem?.let { Text(it,Modifier.padding(bottom = 10.dp),color = MaterialTheme.colorScheme.error) }
         Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SubGroup {
@@ -255,6 +315,10 @@ private fun TransactionForm(
                 SubSelect("币种",code,if (refund) null else ({ picker = 1 }))
                 SubLine()
                 SubSelect(dateLabel,date.stamp()) { picker = 2 }
+                if (showExpiry) {
+                    SubLine()
+                    SubSelect("有效至",(chosenExpiry ?: suggestedExpiry)?.stamp() ?: "未记录") { picker = 5 }
+                }
                 if ((mode == HistoryEdit.ADD || correction) && s.unit.timed && bills.size <= 1 && !s.archived) {
                     SubLine()
                     SubSelect("对应账期",bills.firstOrNull()?.stamp() ?: "不关联") { picker = 3 }
@@ -281,5 +345,9 @@ private fun TransactionForm(
         2 -> SubscriptionDatePicker(dateLabel,date,back,{ it?.let { v -> date = v }; back() })
         3 -> SubscriptionDatePicker("对应账期",bills.firstOrNull() ?: date,back,{ bills = listOfNotNull(it); back() })
         4 -> SubscriptionDatePicker("有效至",end,back,{ it?.let { v -> end = v }; back() })
+        5 -> SubscriptionDatePicker("有效至",chosenExpiry ?: suggestedExpiry ?: date,back,{
+            chosenExpiry = it?.takeUnless { day -> day == suggestedExpiry }
+            back()
+        })
     }
 }

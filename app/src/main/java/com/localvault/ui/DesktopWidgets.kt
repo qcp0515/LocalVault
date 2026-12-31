@@ -7,8 +7,16 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.RemoteViews
@@ -44,9 +52,9 @@ private fun Context.visibility() = getSharedPreferences(SETTINGS,Context.MODE_PR
 private enum class WidgetSample(
     val provider: Class<out AppWidgetProvider>, val title: Int, val layout: Int, val height: Int,
 ) {
-    QUICK(QuickWidget::class.java, R.string.widget_quick_title, R.layout.widget_quick, 68),
-    WEEK(WeekWidget::class.java, R.string.widget_week_title, R.layout.widget_week, 138),
-    MONTH(MonthWidget::class.java, R.string.widget_month_title, R.layout.widget_month, 68)
+    QUICK(QuickWidget::class.java, R.string.widget_quick_title, R.layout.widget_quick, 72),
+    WEEK(WeekWidget::class.java, R.string.widget_week_title, R.layout.widget_week, 152),
+    MONTH(MonthWidget::class.java, R.string.widget_month_title, R.layout.widget_month, 136)
 }
 
 internal class WidgetRoute {
@@ -74,6 +82,7 @@ internal fun quickView(ctx:Context) = RemoteViews(ctx.packageName,R.layout.widge
 private val dates = intArrayOf(R.id.day0,R.id.day1,R.id.day2,R.id.day3,R.id.day4,R.id.day5,R.id.day6)
 private val icons = intArrayOf(R.id.event_icon0,R.id.event_icon1)
 private val labels = intArrayOf(R.id.event_text0,R.id.event_text1)
+private val eventDates = intArrayOf(R.id.event_date0,R.id.event_date1)
 internal class DesktopItem(val day: LocalDate, val kind:String, val doc:Boolean=false,
                           val name:String="", val asset:String?=null, val price:String="")
 
@@ -91,7 +100,10 @@ internal fun weekView(ctx:Context,today:LocalDate,lines:List<DesktopItem>,pendin
             val day = today.plusDays(index.toLong())
             val due = lines.filter { it.day == day }
             val title = "一二三四五六日"[day.dayOfWeek.value-1]
-            setTextViewText(id,"$title\n${day.dayOfMonth}")
+            setTextViewText(id,SpannableString("$title\n${day.dayOfMonth}").apply {
+                setSpan(RelativeSizeSpan(0.8f),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.BOLD),2,length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            })
             setContentDescription(id,day.stamp() + if (due.isEmpty()) "" else "，${due.size} 项")
             setInt(id,"setBackgroundResource",when {
                 index==0 -> R.drawable.widget_today
@@ -103,15 +115,16 @@ internal fun weekView(ctx:Context,today:LocalDate,lines:List<DesktopItem>,pendin
         }
         for (i in labels.indices) {
             val item = lines.getOrNull(i)
+            val whenText = when (val day = item?.day) {
+                null -> ""
+                today -> "今天"
+                today.plusDays(1) -> "明天"
+                else -> "${day.monthValue} 月 ${day.dayOfMonth} 日"
+            }
             val title = if (item==null) {
                 if (i==1) "查看订阅日历" else if (pending==null) "打开应用更新安排" else "近期暂无安排"
             } else {
-                val whenText = when(item.day) {
-                    today -> "今天"
-                    today.plusDays(1) -> "明天"
-                    else -> "${item.day.monthValue}/${item.day.dayOfMonth}"
-                }
-                listOf(whenText,item.kind.removePrefix(whenText),item.name,item.price)
+                listOf(item.kind.removePrefix(whenText),item.name,item.price)
                     .filter(String::isNotBlank).joinToString("  ")
             }
             val dest = when {
@@ -120,6 +133,9 @@ internal fun weekView(ctx:Context,today:LocalDate,lines:List<DesktopItem>,pendin
                 else -> ctx.target("date.${item.day}")
             }
             setTextViewText(labels[i],title)
+            setTextViewText(eventDates[i],whenText)
+            setViewVisibility(eventDates[i],if (item == null) View.GONE else View.VISIBLE)
+            setOnClickPendingIntent(eventDates[i],dest)
             setOnClickPendingIntent(labels[i],dest)
             setOnClickPendingIntent(icons[i],dest)
             val bitmap = item?.asset?.let { path ->
@@ -128,40 +144,57 @@ internal fun weekView(ctx:Context,today:LocalDate,lines:List<DesktopItem>,pendin
                 } }.getOrNull()
             }
             if (bitmap!=null) setImageViewBitmap(icons[i],bitmap)
-            else setImageViewResource(icons[i],if(item?.doc==true || item?.kind?.contains("到期")==true)
+            else setImageViewResource(icons[i],if(item?.doc==true || item?.kind?.contains("到期")==true || item?.kind=="已过期")
                 R.drawable.widget_due else R.drawable.widget_renew)
         }
     }
 
+private fun Context.monthRing(counts: List<Int>): Bitmap {
+    val colors = intArrayOf(R.color.widget_paid, R.color.widget_pending, R.color.widget_expected)
+    val total = counts.sum()
+    val pieces = counts.count { it > 0 }
+    val bitmap = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.scale(3f, 3f)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 10f
+    }
+    if (pieces <= 1) {
+        paint.color = getColor(if (total == 0) R.color.widget_neutral else colors[counts.indexOfFirst { it > 0 }])
+        canvas.drawCircle(50f, 50f, 42f, paint)
+    } else {
+        // Thin slices cannot accommodate rounded ends without overlapping a neighbour.
+        val smallest = 360f * counts.filter { it > 0 }.min() / total
+        val rounded = smallest >= 20f
+        paint.strokeCap = if (rounded) Paint.Cap.ROUND else Paint.Cap.BUTT
+        val gap = if (rounded) 18f else minOf(4f, smallest * .4f)
+        var angle = -90f
+        counts.forEachIndexed { index, count ->
+            if (count > 0) {
+                paint.color = getColor(colors[index])
+                val sweep = 360f * count / total
+                canvas.drawArc(8f,8f,92f,92f,angle + gap / 2f,sweep - gap,false,paint)
+                angle += sweep
+            }
+        }
+    }
+    return bitmap
+}
+
 internal fun monthView(ctx:Context,today:LocalDate,periods:List<MoneyPeriod>?,amounts:Boolean) =
     RemoteViews(ctx.packageName,R.layout.widget_month).apply {
-        val period = periods?.firstOrNull()
-        val lines = periods.orEmpty().flatMap { it.lines }
-        val paid = lines.count { it.type==EventType.PAID || it.type==EventType.UNKNOWN }
-        val pending = lines.count { it.type==EventType.PENDING }
-        val expected = lines.count { it.type==EventType.EXPECTED }
-        val details = amounts && period!=null
-        setTextViewText(R.id.month_title,"${today.monthValue} 月 · "+ if(details) "净支出 ${period!!.code}" else "订阅概览")
-        val total = when {
-            periods==null -> "解锁刷新"
-            details -> period!!.net.money(period.code)
-            else -> "已付 $paid 笔"
-        }
-        setTextViewText(R.id.month_net,total)
-        setTextViewText(R.id.month_expected,when {
-            periods==null -> "查看预计"
-            details -> "预计 " + period!!.amountText(period.expected)
-            else -> "预计 $expected 笔"
-        })
-        setTextViewText(R.id.month_pending,if(periods==null) "查看待确认" else "待确认 $pending 笔")
-        val detail = when {
-            details && periods.size>1 -> "另有 " + periods.drop(1).joinToString(" · ") { it.code } + "  ›"
-            details && period!!.refunds.signum()>0 -> "退款 " + period.refunds.money(period.code)
-            else -> ""
-        }
-        setTextViewText(R.id.month_detail,detail)
-        setViewVisibility(R.id.month_detail,if(detail.isEmpty()) View.GONE else View.VISIBLE)
-        setContentDescription(R.id.month_net,"$total，查看月度明细")
+        val summary = WidgetMonthSummary(today,periods,amounts)
+        setTextViewText(R.id.month_title,summary.title)
+        setTextViewText(R.id.month_net,summary.total)
+        setTextViewText(R.id.month_pending,summary.pendingText)
+        setTextViewText(R.id.month_expected,summary.expectedText)
+        setTextViewText(R.id.month_detail,summary.detail)
+        setViewVisibility(R.id.month_detail,if (summary.detail.isEmpty()) View.GONE else View.VISIBLE)
+        setImageViewBitmap(R.id.month_ring,ctx.monthRing(summary.counts))
+        setTextViewText(R.id.month_count,summary.countText)
+        setContentDescription(R.id.month_count,summary.description)
+        setContentDescription(R.id.month_net,"${summary.total}，查看月度明细")
         setOnClickPendingIntent(R.id.widget_root,ctx.target("stats"))
         setOnClickPendingIntent(R.id.month_pending,ctx.target("subscription"))
         setOnClickPendingIntent(R.id.month_expected,ctx.target("calendar"))

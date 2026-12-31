@@ -62,7 +62,7 @@ internal fun SubscriptionEditor(
         val recent = rows.asSequence().filter { it.kind == "sub" && !it.id.startsWith("draft:") }
             .map { it.subscription() }.maxByOrNull { it.paid.lastOrNull()?.date ?: it.start ?: LocalDate.MIN }
         when {
-            saved == null -> Sub(anchor = today.dayOfMonth,currency = recent?.currency ?: "CNY")
+            saved == null -> newSubscription(today,recent?.currency ?: "CNY")
             row != null && firstFuture != null && saved.due <= firstFuture -> saved.copy(due = firstFuture)
             else -> saved
         }
@@ -78,6 +78,7 @@ internal fun SubscriptionEditor(
     val exit = remember { SheetController() }
     val periodKey = sub.unit.name + if (sub.unit.timed) sub.interval else ""
     var customPeriod by remember { mutableStateOf(periods.none { it.first == periodKey }) }
+    var timedUnit by remember { mutableStateOf(original.unit.takeIf { it.timed }) }
     var customLead by remember { mutableStateOf(alerts.none { it.first == sub.days }) }
     var autoDate by remember(row?.id) { mutableStateOf(row == null && draft == null) }
     var effective by remember { mutableStateOf(original.due) }
@@ -184,7 +185,21 @@ internal fun SubscriptionEditor(
             return invalid("已处理至 ${old.covered.maxOrNull()?.stamp()}，请选择之后的生效账期")
         if (changing && sub.due < cutoff && old.bills(sub.due,cutoff.minusDays(1)).isNotEmpty())
             return invalid("新日期与前一期重叠，请先核对账期")
-        return withPurchase(old.replan(sub,cutoff,resume))
+        val edited = withPurchase(old.replan(sub,cutoff,resume)) ?: return null
+        if (!edited.unit.timed || edited.start != old.start || !old.missingDue && edited.due == old.due ||
+            old.planName.isNotBlank() && edited.planName != old.planName)
+            return edited
+        // Correcting the active purchase's date in the editor must agree with
+        // its receipt. A plan change or a new purchase keeps the old snapshot.
+        val receipt = when {
+            old.fixedTerm && edited.fixedTerm -> old.currentPurchase
+            old.renewal == Renewal.MANUAL && edited.renewal == Renewal.MANUAL ->
+                old.paid.lastOrNull { it.label == "手动续费" || it.label == "首购" }
+                    ?.takeIf { it.newExpiry == old.due }
+            else -> null
+        }?.takeIf { old.activeReceipt(it) } ?: return edited
+        edited.paymentExpiryError(receipt.id,edited.due,receipt.date)?.let { return invalid(it) }
+        return edited.withPaymentExpiry(receipt.id,edited.due)
     }
     fun persist(asDraft: Boolean, allowDuplicate: Boolean = false) {
         if (saving) return
@@ -384,7 +399,7 @@ internal fun SubscriptionEditor(
         Field.PERIOD -> SubscriptionChoice("付款周期",periods.filterNot { it.first in listOf("QUOTA","LIFETIME") },if (customPeriod) "custom" else periodKey,back,{ token ->
             customPeriod = token == "custom"
             if (customPeriod) {
-                if (!sub.unit.timed) changePlan(sub.copy(unit = BillingUnit.MONTH,interval = "1"))
+                if (!sub.unit.timed) changePlan(sub.copy(unit = BillingUnit.DAY,interval = "30"))
             } else {
                 val unit = BillingUnit.entries.first { token.startsWith(it.name) }
                 val n = token.removePrefix(unit.name).ifEmpty { "1" }
@@ -402,12 +417,14 @@ internal fun SubscriptionEditor(
             if (sub.unit.timed) sub.renewal.name else sub.unit.name,back,{ token ->
                 val fixed = token == "LIFETIME" || token == "QUOTA"
                 val mode = if (fixed) Renewal.AUTO else Renewal.valueOf(token)
-                val type = if (fixed) BillingUnit.valueOf(token) else if (sub.unit.timed) sub.unit else BillingUnit.MONTH
+                if (sub.unit.timed) timedUnit = sub.unit
+                val type = if (fixed) BillingUnit.valueOf(token) else timedUnit ?: BillingUnit.DAY
                 val end = if (mode.trial) sub.trialEnd ?: sub.due else null
                 val proposed = if (mode == Renewal.FREE) end ?: sub.due else sub.due
                 val restarting = row != null && type.timed && mode.recurring &&
                     (!sub.unit.timed || sub.renewal != mode || sub.missingDue)
                 changePlan(sub.copy(unit = type,renewal = mode,trialEnd = end,
+                    interval = if (type.timed && timedUnit == null) "30" else sub.interval,
                     due = if (restarting) maxOf(today,proposed) else proposed,
                     price = if (mode == Renewal.FREE) "" else sub.price,missingDue = false))
                 back()

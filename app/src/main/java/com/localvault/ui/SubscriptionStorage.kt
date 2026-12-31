@@ -31,6 +31,7 @@ private fun <T> JSONObject.putItems(key: String, data: List<T>, write: JSONObjec
 
 internal fun Sub.saved(id: String): WalletRow {
     val draft = id == "draft:sub"
+    val receipts = if (draft) this else withPaymentSnapshots()
     return WalletRow(id, "sub", JSONObject().apply {
         put("ledger",2)
         put("title", if (draft) title else title.trim())
@@ -78,7 +79,7 @@ internal fun Sub.saved(id: String): WalletRow {
             q.finished?.let { put("finished",it.toString()) }
             put("depleted",q.depleted)
         }
-        putItems("paid",paid) { p ->
+        putItems("paid",receipts.paid) { p ->
             put("id",p.id)
             put("label",p.label)
             put("date",p.date.toString())
@@ -90,6 +91,7 @@ internal fun Sub.saved(id: String): WalletRow {
             if (p.changes.isNotEmpty()) put("changes",JSONArray(p.changes))
             p.priorExpiry?.let { put("oldExpiry",it.toString()) }
             p.newExpiry?.let { put("newExpiry",it.toString()) }
+            p.billingExpiry?.let { put("billingExpiry",it) }
             p.priorPurchase?.let { before ->
                 put("beforePurchase",JSONObject().apply {
                     before.start?.let { put("start",it.toString()) }
@@ -105,12 +107,13 @@ internal fun Sub.saved(id: String): WalletRow {
                 })
             }
         }
-        putItems("unknown",unknown) { p ->
+        putItems("unknown",receipts.unknown) { p ->
             put("id",p.id)
             put("date",p.date.toString())
             put("currency",p.code)
             put("label",p.label)
             put("plan",p.plan)
+            p.newExpiry?.let { put("newExpiry",it.toString()) }
             putDays("bills",p.bills)
         }
         putItems("refunds",refunds) { r ->
@@ -162,7 +165,7 @@ internal fun WalletRow.subscription(): Sub {
                     before.enum("renewal",Renewal.STOP),before.optInt("anchor",1).coerceIn(1,31),before.optBoolean("trial"),
                     before.enum("unit",unit),before.date("trialEnd"),before.optString("used"),
                     before.optString("paymentId").ifBlank { null })
-            })
+            },billingExpiry = p.opt("billingExpiry") as? Boolean)
     }
     val currency = j.optString("currency","CNY")
     val price = j.optString("price")
@@ -212,7 +215,7 @@ internal fun WalletRow.subscription(): Sub {
         },
         unknown = j.list("unknown").mapNotNull {
             UnknownPaid(it.date("date") ?: return@mapNotNull null,it.optString("currency"),it.dates("bills"),
-                it.optString("id"),it.optString("label","续费"),it.optString("plan"))
+                it.optString("id"),it.optString("label","续费"),it.optString("plan"),it.date("newExpiry"))
         },
         refunds = j.list("refunds").mapNotNull {
             val code = it.optString("currency")
@@ -220,5 +223,7 @@ internal fun WalletRow.subscription(): Sub {
                 parseAmount(it.optString("amount"),decimals(code)) ?: return@mapNotNull null)
         }
     )
-    return if (!draft && j.optInt("ledger") == 1) result.recoverBuild19Purchase(LocalDate.now()) else result
+    if (draft) return result
+    val recovered = if (j.optInt("ledger") == 1) result.recoverBuild19Purchase(LocalDate.now()) else result
+    return recovered.withPaymentSnapshots()
 }

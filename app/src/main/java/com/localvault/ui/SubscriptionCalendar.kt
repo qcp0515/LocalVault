@@ -1,8 +1,15 @@
 package com.localvault.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -166,10 +173,9 @@ internal fun SubscriptionCalendar(
             if (pager.settledPage == target.page) state.show(target.page, selection)
         }
     }
-    val current = remember(subscriptions, state.page) { CalendarMonth(monthAt(state.page), subscriptions,today) }
+    val current = remember(subscriptions, state.page, today) { CalendarMonth(monthAt(state.page), subscriptions,today) }
     val month = current.month
     val chosen = state.day
-    val agenda = if (chosen == 0) current.events else current.grouped[chosen].orEmpty()
     Column(Modifier.fillMaxWidth()) {
         SubPeriodNavigator(month, annual = false, currentLabel = "今天",
             onCurrent = { move(YearMonth.from(today), today.dayOfMonth) },
@@ -181,7 +187,7 @@ internal fun SubscriptionCalendar(
             modifier = Modifier.fillMaxWidth().then(if (reduced) Modifier else Modifier.animateContentSize(tween(180))),
         ) { page ->
             val visible = page == state.page
-            val data = if (visible) current else remember(page, subscriptions) { CalendarMonth(monthAt(page), subscriptions,today) }
+            val data = if (visible) current else remember(page, subscriptions, today) { CalendarMonth(monthAt(page), subscriptions,today) }
             MonthGrid(data, today, if (visible) chosen else 0) { day ->
                 if (pager.settledPage == page && !pager.isScrollInProgress) {
                     feedback.tick()
@@ -193,11 +199,35 @@ internal fun SubscriptionCalendar(
             SubHeading(if (chosen == 0) "本月明细" else "${month.monthValue}月${chosen}日",Modifier.weight(1f))
             if (chosen != 0) TextButton({ state.day = 0 }) { Text("查看全月",color = subBlue) }
         }
-        val linked = current.linked[chosen].orEmpty()
-        linked.forEach { (id,name,paid) ->
-            SubSelect(name,"已于 " + paid.day.stamp() + " 支付") { open(id,paid) }
+        // Keep each outgoing agenda bound to its own month. Editing a payment in
+        // place must not replay the transition or reset the expanded list.
+        AnimatedContent(
+            targetState = current to chosen,
+            contentKey = { (data,day) -> data.month to day },
+            modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopStart,
+            label = "日历明细",
+            transitionSpec = {
+                val direction = targetState.first.month.compareTo(initialState.first.month).coerceIn(-1,1)
+                val duration = if (reduced) 0 else 210
+                val enter = fadeIn(tween(duration * 4 / 5, delayMillis = duration / 5)) +
+                    slideInHorizontally(tween(duration)) { direction * it / 12 }
+                val exit = fadeOut(tween(duration / 2)) +
+                    slideOutHorizontally(tween(duration / 2)) { -direction * it / 16 }
+                (enter togetherWith exit).using(SizeTransform { _,_ -> tween(duration) })
+            },
+        ) { (data,day) ->
+            val active = data.month.page == state.page && day == state.day && !pager.isScrollInProgress
+            val linked = data.linked[day].orEmpty()
+            val agenda = if (day == 0) data.events else data.grouped[day].orEmpty()
+            Column(if (active) Modifier else Modifier.clearAndSetSemantics {}) {
+                linked.forEach { (id,name,paid) ->
+                    SubSelect(name,"已于 " + paid.day.stamp() + " 支付") { if (active) open(id,paid) }
+                }
+                if (linked.isEmpty() || agenda.isNotEmpty()) {
+                    CalendarAgenda(agenda,day,active,onLongPress,open)
+                }
+            }
         }
-        if (linked.isEmpty() || agenda.isNotEmpty()) key(month,chosen) { CalendarAgenda(agenda,chosen,onLongPress,open) }
     }
 }
 
@@ -263,7 +293,8 @@ private fun MonthGrid(data: CalendarMonth, today: LocalDate, chosen: Int, select
 
 @Composable
 private fun CalendarAgenda(
-    agenda: List<SubEvent>, chosen: Int, onLongPress: (String) -> Unit, open: (String, CalendarFocus) -> Unit,
+    agenda: List<SubEvent>, chosen: Int, active: Boolean,
+    onLongPress: (String) -> Unit, open: (String, CalendarFocus) -> Unit,
 ) {
     if (agenda.isEmpty()) SubGroup {
         Text(if (chosen == 0) "本月暂无记录" else "当天暂无记录",Modifier.padding(20.dp),fontSize = 14.sp,color = subDim)
@@ -274,7 +305,7 @@ private fun CalendarAgenda(
         val date = event.day
         val label = event.label
         Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(subPanel)
-            .combinedClickable(onClick = { open(event.id,CalendarFocus(event.day,event.bill?.takeIf { event.paymentId==null },event.paymentId)) }, onLongClickLabel = "订阅快捷操作",
+            .combinedClickable(enabled = active, onClick = { open(event.id,event.focus()) }, onLongClickLabel = "订阅快捷操作",
                 onLongClick = { onLongPress(event.id) }, hapticFeedbackEnabled = false)
             .heightIn(min = 70.dp).padding(horizontal = 14.dp,vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(11.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -290,5 +321,5 @@ private fun CalendarAgenda(
         }
         Spacer(Modifier.height(9.dp))
     }
-    if (agenda.size>limit) TextButton({limit+=24},Modifier.fillMaxWidth()) { Text("查看更多（剩余 ${agenda.size-limit} 项）") }
+    if (agenda.size>limit) TextButton({limit+=24},Modifier.fillMaxWidth(),enabled = active) { Text("查看更多（剩余 ${agenda.size-limit} 项）") }
 }

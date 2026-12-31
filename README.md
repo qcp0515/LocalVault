@@ -2,9 +2,16 @@
 
 在 Android 手机上离线管理密码、证件和订阅。支持 Android 9 及以上版本。
 
-[下载 2.1.0 安装包](https://github.com/qcp0515/LocalVault/releases/download/v2.1.0/LocalVault-2.1.0-update.apk) · [所有版本](https://github.com/qcp0515/LocalVault/releases) · [构建记录](VALIDATION.md)
+[下载 2.1.0（构建 22）](https://github.com/qcp0515/LocalVault/releases/download/v2.1.0-build22/LocalVault-2.1.0-update.apk) · [所有版本](https://github.com/qcp0515/LocalVault/releases) · [构建记录](VALIDATION.md)
 
-## 2.1.0 更新说明
+## 2.1.0 构建 22
+
+- 新建订阅默认每 30 天，已有订阅和草稿保留原周期。
+- 从日历打开历史付款时，卡片和明细显示选中的那一笔。点「支付记录」可查看完整列表，主按钮保留续费、再次购买等操作。
+- 支付记录可补填有效期。修复历史到期日未显示在日历、已过期仍显示「有效至」的问题。
+- 优化切换月份时的明细过渡，重新设计三款桌面小组件。月度收支用圆环展示已付、待确认和预计笔数。
+
+## 2.1.0 构建 20
 
 - 重做订阅管理，支持预付多期、补录、更正、退款、暂停和试用转付费。
 - 到期不续也能再次购买，保留历次支付记录。修复补录确认无响应和部分购买漏统计的问题。
