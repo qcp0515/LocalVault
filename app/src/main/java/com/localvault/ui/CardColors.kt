@@ -17,6 +17,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,6 +31,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal val defaultCardColor = Color(0xFF3962BD)
+
+internal data class CardColorDraft(val background: String?,val ink: CardInk) {
+    fun resetBackground() = copy(background = null)
+}
 
 internal enum class CardInk(val label: String, val color: Color?) {
     AUTO("自动",null), WHITE("白字",Color.White), BLACK("黑字",Color.Black)
@@ -102,13 +109,14 @@ private fun ColorChooser(
 
     // A null edit follows changes to the service or document type. Even an explicit
     // RGB matching today's default stays pinned until the user resets it.
-    var edit by remember { mutableStateOf(selected?.rgb()) }
+    var draft by remember { mutableStateOf(CardColorDraft(selected?.rgb(),ink)) }
+    val edit = draft.background
     var lastValid by remember { mutableStateOf(selected) }
-    var draftInk by remember { mutableStateOf(ink) }
+    val draftInk = draft.ink
     val hex = edit ?: automatic.rgb()
     val preview = lastValid ?: automatic
     fun pick(next: String?) {
-        edit = next
+        draft = if (next == null) draft.resetBackground() else draft.copy(background = next)
         if (next == null) lastValid = null else next.rgbColor()?.let { lastValid = it }
     }
     SubSheet("卡片颜色",{ choosing = false },{
@@ -122,7 +130,7 @@ private fun ColorChooser(
             WalletFace(sample,document != null,Modifier.fillMaxWidth().height(124.dp * scale)
                 .clearAndSetSemantics { contentDescription = "卡片预览，色号 ${preview.rgb()}，字体${draftInk.label}" },
                 logo = { _, modifier -> ServiceLogo(title,icon,modifier) })
-            CardInkPicker(draftInk) { draftInk = it }
+            CardInkPicker(draftInk) { draft = draft.copy(ink = it) }
             Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).selectableGroup().horizontalScroll(rememberScrollState())) {
                     cardSwatches.forEach { (name,color) ->
@@ -137,14 +145,13 @@ private fun ColorChooser(
                         }
                     }
                 }
-                val custom = edit != null || draftInk != CardInk.AUTO
-                TextButton({ pick(null); draftInk = CardInk.AUTO },enabled = custom) {
-                    Text("恢复默认",color = if (custom) subBlue else subDim,fontSize = 14.sp)
+                val custom = edit != null
+                TextButton({ pick(null) },enabled = custom) {
+                    Text("恢复默认底色",color = if (custom) subBlue else subDim,fontSize = 14.sp)
                 }
             }
             ColorControls(preview,hex) { pick(it) }
-            if (hex.length != 6) Text("请输入六位色号",Modifier.padding(start = 12.dp),color = subDim,fontSize = 14.sp)
-            else if (draftInk != CardInk.AUTO && cardPalette(preview,draftInk).lowContrast()) {
+            if (hex.rgbColor() != null && draftInk != CardInk.AUTO && cardPalette(preview,draftInk).lowContrast()) {
                 Text("文字与背景对比度较低",color = subDim,fontSize = 13.sp,modifier = Modifier.padding(start = 12.dp))
             }
         }
@@ -173,9 +180,15 @@ internal fun TwoWayPicker(left: String, right: String, second: Boolean, change: 
     ColorSegments(listOf(false,true),second,{ if (it) right else left },Modifier.fillMaxWidth(),change)
 }
 
+internal val segmentMinHeight = 48.dp
+internal fun segmentTick(enabled:Boolean,attached:Boolean,resumed:Boolean,sdk:Int): Int? =
+    if (enabled && attached && resumed) Cue.TAB.effect(sdk) else null
+
 @Composable
 private fun <T> ColorSegments(options: List<T>, value: T, label: (T) -> String, modifier: Modifier, change: (T) -> Unit) {
     val feedback = LocalContent.current.feedback
+    val view = LocalView.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val rows = LocalRows.current
     val reduced = remember(rows) { rows.find { it.id == "prefs" }?.fields()?.optBoolean("reduced") == true }
     Row(modifier.selectableGroup().background(subPanel,CircleShape).padding(3.dp)) {
@@ -185,8 +198,13 @@ private fun <T> ColorSegments(options: List<T>, value: T, label: (T) -> String, 
                 tween(if (reduced) 0 else 140),label = "调色选项")
             Box(Modifier.weight(1f).clip(CircleShape).background(shade)
                 .selectable(active,role = Role.RadioButton,onClick = {
-                    if (!active) { feedback.tick(); change(mode) }
-                }).heightIn(min=42.dp).padding(vertical=6.dp),contentAlignment=Alignment.Center) {
+                    if (!active) {
+                        segmentTick(feedback.enabled,view.isAttachedToWindow,
+                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),android.os.Build.VERSION.SDK_INT)
+                            ?.let { view.performHapticFeedback(it) }
+                        change(mode)
+                    }
+                }).heightIn(min=segmentMinHeight).padding(vertical=6.dp),contentAlignment=Alignment.Center) {
                 Text(label(mode),fontSize=15.sp,fontWeight=if (active) FontWeight.SemiBold else FontWeight.Normal)
             }
         }

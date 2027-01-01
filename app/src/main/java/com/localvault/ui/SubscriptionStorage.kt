@@ -29,6 +29,16 @@ private fun <T> JSONObject.putItems(key: String, data: List<T>, write: JSONObjec
     })
 }
 
+private fun JSONObject.putSnapshot(p: RenewalSnapshot) {
+    p.priorExpiry?.let { put("oldExpiry",it.toString()) }
+    p.newExpiry?.let { put("newExpiry",it.toString()) }
+    p.priorAnchor?.let { put("oldAnchor",it) }
+    p.priorPrice?.let { put("oldPrice",it) }
+    p.priorCurrency?.let { put("oldCurrency",it) }
+    p.appliedPrice?.let { put("appliedPrice",it) }
+    p.appliedCurrency?.let { put("appliedCurrency",it) }
+}
+
 internal fun Sub.saved(id: String): WalletRow {
     val draft = id == "draft:sub"
     val receipts = if (draft) this else withPaymentSnapshots()
@@ -89,8 +99,7 @@ internal fun Sub.saved(id: String): WalletRow {
             p.bill?.let { put("bill",it.toString()) }
             putDays("more",p.extraBills)
             if (p.changes.isNotEmpty()) put("changes",JSONArray(p.changes))
-            p.priorExpiry?.let { put("oldExpiry",it.toString()) }
-            p.newExpiry?.let { put("newExpiry",it.toString()) }
+            putSnapshot(p)
             p.billingExpiry?.let { put("billingExpiry",it) }
             p.priorPurchase?.let { before ->
                 put("beforePurchase",JSONObject().apply {
@@ -113,7 +122,7 @@ internal fun Sub.saved(id: String): WalletRow {
             put("currency",p.code)
             put("label",p.label)
             put("plan",p.plan)
-            p.newExpiry?.let { put("newExpiry",it.toString()) }
+            putSnapshot(p)
             putDays("bills",p.bills)
         }
         putItems("refunds",refunds) { r ->
@@ -131,6 +140,7 @@ internal fun Sub.saved(id: String): WalletRow {
             put("anchor",s.anchorDay)
             put("rule",s.monthRule.name)
             put("until",old.until.toString())
+            old.settledExpiry?.let { put("settledExpiry",it.toString()) }
             put("currency",old.code)
             old.amount?.let { put("amount",it.toPlainString()) }
             put("plan",old.plan)
@@ -165,7 +175,10 @@ internal fun WalletRow.subscription(): Sub {
                     before.enum("renewal",Renewal.STOP),before.optInt("anchor",1).coerceIn(1,31),before.optBoolean("trial"),
                     before.enum("unit",unit),before.date("trialEnd"),before.optString("used"),
                     before.optString("paymentId").ifBlank { null })
-            },billingExpiry = p.opt("billingExpiry") as? Boolean)
+            },billingExpiry = p.opt("billingExpiry") as? Boolean,
+            priorAnchor = p.optInt("oldAnchor",0).takeIf { it in 1..31 },
+            priorPrice = p.opt("oldPrice") as? String,priorCurrency = p.opt("oldCurrency") as? String,
+            appliedPrice = p.opt("appliedPrice") as? String,appliedCurrency = p.opt("appliedCurrency") as? String)
     }
     val currency = j.optString("currency","CNY")
     val price = j.optString("price")
@@ -211,11 +224,14 @@ internal fun WalletRow.subscription(): Sub {
                 it.enum("renewal",Renewal.AUTO),it.date("due") ?: return@mapNotNull null,
                 it.optInt("anchor",1).coerceIn(1,31),it.enum("rule",MonthRule.FIXED))
             PlanWindow(plan,code,parseAmount(it.optString("amount"),decimals(code)),it.optString("plan"),
-                it.date("until") ?: return@mapNotNull null)
+                it.date("until") ?: return@mapNotNull null,it.date("settledExpiry"))
         },
         unknown = j.list("unknown").mapNotNull {
             UnknownPaid(it.date("date") ?: return@mapNotNull null,it.optString("currency"),it.dates("bills"),
-                it.optString("id"),it.optString("label","续费"),it.optString("plan"),it.date("newExpiry"))
+                it.optString("id"),it.optString("label","续费"),it.optString("plan"),it.date("newExpiry"),
+                priorExpiry = it.date("oldExpiry"),priorAnchor = it.optInt("oldAnchor",0).takeIf { day -> day in 1..31 },
+                priorPrice = it.opt("oldPrice") as? String,priorCurrency = it.opt("oldCurrency") as? String,
+                appliedPrice = it.opt("appliedPrice") as? String,appliedCurrency = it.opt("appliedCurrency") as? String)
         },
         refunds = j.list("refunds").mapNotNull {
             val code = it.optString("currency")

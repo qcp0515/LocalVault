@@ -124,7 +124,9 @@ class SubscriptionLedgerTest {
         assertEquals(0,archive.pendingCount(apr))
         assertEquals(s.payments,archive.payments)
         val restored = archive.restore(apr,Renewal.AUTO)
-        assertEquals(listOf(feb,apr),restored.bills(jan,apr).map { it.date })
+        // Build 24 closes unresolved bills on archive restore, unlike an ordinary stop.
+        assertEquals(listOf(apr),restored.bills(jan,apr).map { it.date })
+        assertEquals(s.payments,restored.payments)
         assertEquals(day(5,31),restored.nextBill(day(5,1))?.date)
     }
 

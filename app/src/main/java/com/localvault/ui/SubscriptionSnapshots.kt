@@ -13,6 +13,8 @@ internal fun Sub.billExpiry(bills: List<LocalDate>): LocalDate? {
     // (or copying) the entire plan history once for every old payment.
     val index = prior.binarySearchBy(bill) { it.schedule.due }.let { if (it < 0) -it - 2 else it }
     val window = prior.getOrNull(index)?.takeIf { bill < it.until }
+    // A settled bill retained across archive is not a one-off date shift.
+    window?.settledExpiry?.let { return it }
     val grid = window?.schedule ?: schedule.takeUnless { missingDue } ?: return null
     if (!grid.recurring || grid.upcoming(bill) != bill ||
         grid.renewal == Renewal.TRIAL && grid.due != bill) return null
@@ -26,14 +28,22 @@ internal fun Sub.billExpiry(bills: List<LocalDate>): LocalDate? {
     return next.takeIf { it <= lastBillDate }
 }
 
-private fun Sub.nextManual(p: Paid): Paid? {
-    if (p.label != "首购" && p.label != "手动续费") return null
+// A purchase ID protects undo order even if the tariff changed. Only the next
+// dependent snapshot inherits an expiry. Ignore unrelated backfilled periods.
+internal fun Sub.expirySuccessor(p: Paid): RenewalSnapshot? {
+    if (p.label != "首购" && p.label != "手动续费" && p.label != "再次购买") return null
     val index = paid.indexOfFirst { it.id == p.id }
     if (index == -1) return null
-    return paid.asSequence().drop(index + 1)
-        .firstOrNull { it.priorPurchase != null || it.bills.isNotEmpty() || it.priorExpiry != null }
-        ?.takeIf { it.label == "手动续费" && it.priorExpiry != null && it.priorPurchase == null &&
-            (p.newExpiry == null || p.newExpiry == it.priorExpiry) }
+    // Pending renewals live in a separate list. Match the recorded boundary,
+    // never the bank date (which the user can change when filling the amount).
+    if (p.newExpiry != null) unknown.firstOrNull { it.priorExpiry == p.newExpiry }?.let { return it }
+    val next = paid.asSequence().drop(index + 1)
+        .firstOrNull { it.priorPurchase != null || it.priorExpiry != null } ?: return null
+    if (p.newExpiry != null && p.newExpiry != next.priorExpiry) return null
+    return next.takeIf {
+        it.priorPurchase?.paymentId == p.id ||
+            it.priorExpiry != null && (it.label == "手动续费" || p.label == "手动续费" && it.priorPurchase != null)
+    }
 }
 
 internal fun Sub.firstExpiry(p: Paid): LocalDate? {
@@ -111,8 +121,9 @@ internal fun Sub.paymentExpiryError(id: String, until: LocalDate, paidOn: LocalD
     if (until < paidOn || until > lastBillDate) return "有效期不能早于实际支付日"
     val p = paid.firstOrNull { it.id == id } ?: return null
     if (p.priorExpiry != null && until <= p.priorExpiry) return "有效期须晚于上一笔的有效期"
-    val next = paid.firstOrNull { it.priorPurchase?.paymentId == p.id } ?: nextManual(p)
-    if (next?.newExpiry != null && until >= next.newExpiry) return "有效期须早于下一笔的有效期"
+    val next = expirySuccessor(p)
+    val nextExpiry = next?.newExpiry
+    if (nextExpiry != null && until >= nextExpiry) return "有效期须早于下一笔的有效期"
     if (fixedTerm && currentPurchase?.id == id && renewal == Renewal.ENDED && until > LocalDate.now())
         return "已过期的订阅到期日不能晚于今天"
     return null
@@ -123,14 +134,19 @@ internal fun Sub.paymentExpiryError(id: String, until: LocalDate, paidOn: LocalD
 internal fun Sub.activeReceipt(p: Paid): Boolean {
     if (!unit.timed || p.plan.isNotBlank() && p.plan != planName) return false
     if (fixedTerm) return currentPurchase?.id == p.id && (p.newExpiry == null || p.newExpiry == due)
-    return renewal == Renewal.MANUAL && !missingDue && nextManual(p) == null &&
+    return renewal == Renewal.MANUAL && !missingDue && expirySuccessor(p) == null &&
         (p.label == "手动续费" || p.label == "首购" && p.date == start) && paymentExpiry(p) == due
 }
+
+// Correcting a manual expiry sets the anchor to that date, just as it would
+// if we had undone the successor first. An unchanged short month keeps day 31.
+internal fun RenewalSnapshot.correctedAnchor(until: LocalDate): Int? =
+    if (priorAnchor != null && priorExpiry != until) until.dayOfMonth else priorAnchor
 
 internal fun Sub.withPaymentExpiry(id: String, until: LocalDate): Sub {
     val p = paid.single { it.id == id }
     require(paymentExpiryError(id,until,p.date) == null)
-    val nextManual = nextManual(p)
+    val successor = expirySuccessor(p)
     val current = activeReceipt(p)
     val updated = copy(paid = paid.map {
         when {
@@ -139,9 +155,11 @@ internal fun Sub.withPaymentExpiry(id: String, until: LocalDate): Sub {
                 it.bill != null -> until == billExpiry(it.bills) || billAt(until) != null || until in covered
                 else -> renewal == Renewal.AUTO && until == firstExpiry(it)
             })
-            it.priorPurchase?.paymentId == id || it.id == nextManual?.id -> it.copy(priorExpiry = until)
+            it.id == successor?.id -> it.copy(priorExpiry = until,priorAnchor = it.correctedAnchor(until))
             else -> it
         }
-    })
+    }, unknown = if (successor is UnknownPaid)
+        unknown.map { if (it.id == successor.id) it.copy(priorExpiry = until,priorAnchor = it.correctedAnchor(until)) else it }
+        else unknown)
     return if (current) updated.copy(due = until,missingDue = false,anchor = until.dayOfMonth) else updated
 }

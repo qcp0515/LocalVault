@@ -23,6 +23,31 @@ import java.util.UUID
 
 private enum class Field { PERIOD, UNIT, CURRENCY, STATE, START, DATE, FINISHED, ALERT, ACCOUNT, MEASURE, RULE, END, EFFECTIVE }
 
+internal fun Sub.firstEffectiveDay(today: LocalDate) =
+    takeIf { renewal == Renewal.AUTO && unit.timed }?.nextBill(today.plusDays(1))?.day
+
+// The picker shows the retry day. Its ledger key remains the original bill date.
+internal fun Sub.effectiveBill(day: LocalDate): Bill? =
+    nextBill(day)?.takeIf { it.day == day }
+
+internal fun Sub.retryPlanIssue(changed: Sub, effective: LocalDate, resume: LocalDate?): String? {
+    val retry = effectiveBill(effective)?.takeIf { it.failed } ?: return null
+    val next = schedule.upcoming(retry.date.plusDays(1))
+    if (retry.date < due || next != null && next <= effective ||
+        changed.schedule.copy(due = retry.date).advance() <= changed.due)
+        return "重试已跨账期，请先处理重试或选择之后的生效账期"
+    if (changed.due != effective && resume == null)
+        return "重试日期仅可单次调整，长期改期请选择之后的生效账期"
+    return null
+}
+
+internal fun Sub.editPlan(changed: Sub, effective: LocalDate, resume: LocalDate?): Sub {
+    val retry = effectiveBill(effective)?.takeIf { it.failed } ?: return replan(changed,effective,resume)
+    require(retryPlanIssue(changed,effective,resume) == null)
+    // Keep the original pending period even when moving its retry once.
+    return replan(changed.copy(due = retry.date,retries = retries + (retry.date to changed.due)),retry.date)
+}
+
 private val periods = listOf(
     "WEEK1" to "每周", "DAY30" to "每 30 天", "DAY31" to "每 31 天",
     "MONTH1" to "每月按指定日期",
@@ -56,7 +81,7 @@ internal fun SubscriptionEditor(
     val today = LocalDate.now()
     val saved = remember(snapshot) { snapshot?.subscription() }
     val firstFuture = remember(saved,today) {
-        saved?.takeIf { it.renewal == Renewal.AUTO && it.unit.timed }?.nextBill(today.plusDays(1))?.date
+        saved?.firstEffectiveDay(today)
     }
     val original = remember(snapshot) {
         val recent = rows.asSequence().filter { it.kind == "sub" && !it.id.startsWith("draft:") }
@@ -166,6 +191,8 @@ internal fun SubscriptionEditor(
         }
         val old = requireNotNull(saved)
         if (!changedPlan) return withPurchase(sub.copy(due = old.due))
+        if (changing && old.archived) return invalid("请先恢复归档，再调整自动续费计划")
+        if (changing) old.retryPlanIssue(sub,effective,resume)?.let { return invalid(it) }
         if (shift && oneOff && (resume == null || sub.due >= resume)) return invalid("已跨过下期，请选择从这次起调整")
         if (changing && effective < old.due)
             return invalid("已安排 ${old.due.stamp()} 的计划，请从该期或之后调整")
@@ -177,7 +204,7 @@ internal fun SubscriptionEditor(
             sub.schedule.recurring -> minOf(today.plusDays(1),sub.due)
             else -> today.plusDays(1)
         }
-        if (changing && (effective <= today || old.billAt(effective) == null))
+        if (changing && (effective <= today || old.effectiveBill(effective) == null))
             return invalid("请选择尚未支付的未来账期，历史账期请在详情中处理")
         if (sub.schedule.recurring && editingAuto && sub.due <= today)
             return invalid("变更日期须在今天之后，已发生的账期请在详情中处理")
@@ -185,7 +212,8 @@ internal fun SubscriptionEditor(
             return invalid("已处理至 ${old.covered.maxOrNull()?.stamp()}，请选择之后的生效账期")
         if (changing && sub.due < cutoff && old.bills(sub.due,cutoff.minusDays(1)).isNotEmpty())
             return invalid("新日期与前一期重叠，请先核对账期")
-        val edited = withPurchase(old.replan(sub,cutoff,resume)) ?: return null
+        val plan = if (changing) old.editPlan(sub,cutoff,resume) else old.replan(sub,cutoff,resume)
+        val edited = withPurchase(plan) ?: return null
         if (!edited.unit.timed || edited.start != old.start || !old.missingDue && edited.due == old.due ||
             old.planName.isNotBlank() && edited.planName != old.planName)
             return edited
@@ -359,7 +387,9 @@ internal fun SubscriptionEditor(
                         }
                         val start = if (sub.renewal == Renewal.TRIAL) sub.copy(renewal = Renewal.AUTO) else sub
                         val preview = start.copy(prior = emptyList(),archived = false)
-                        val dates = if (resume != null) listOf(sub.due) +
+                        val retry = if (changing && sub.due == effective) saved?.effectiveBill(effective)?.takeIf { it.failed } else null
+                        val dates = if (retry != null) preview.copy(due = retry.date).preview(effective).map { it.day }
+                            else if (resume != null) listOf(sub.due) +
                             preview.copy(due = resume).preview(resume,2).map { it.date }
                             else preview.preview(sub.due).map { it.date }
                         Text(dates.joinToString("  →  ") { "${it.monthValue} 月 ${it.dayOfMonth} 日" },

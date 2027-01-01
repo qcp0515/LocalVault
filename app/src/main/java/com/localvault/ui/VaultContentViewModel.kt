@@ -99,6 +99,11 @@ class VaultContentViewModel @Inject constructor(
     suspend fun putRow(row: WalletRow, clearDraft: Boolean = false): Boolean =
         attempt("保存失败，原有记录未变更。") { store.put(listOf(row), clearDraft) }
 
+    suspend fun setPreference(key: String, value: Boolean): Boolean =
+        attempt("保存失败，原有记录未变更。") {
+            store.updatePreferences { row -> row.changed { put(key,value) } }
+        }
+
     suspend fun putRows(rows: List<WalletRow>): Boolean =
         attempt("保存失败，原有记录未变更。") { store.put(rows) }
 

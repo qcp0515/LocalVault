@@ -22,12 +22,33 @@ private enum class ResultType(val label: String) {
 
 private enum class RenewalField { BILL, PAYMENT, NEXT, CURRENCY, RESULT, MEASURE }
 
+internal fun Sub.applyManualRenewal(
+    recorded: Sub, paymentDay: LocalDate, next: LocalDate, fromDue: Boolean,
+    custom: Boolean, newPrice: String? = null, code: String = currency,
+): Sub {
+    val updated = recorded.copy(due = next,
+        anchor = when { custom -> next.dayOfMonth; fromDue -> anchor; else -> paymentDay.dayOfMonth },
+        price = newPrice ?: price,currency = if (newPrice != null) code else currency)
+    // An unpriced payment appends only to unknown, never to the paid ledger.
+    val pending = recorded.unknown.getOrNull(unknown.size)
+    if (pending != null) return updated.copy(unknown = unknown + pending.copy(
+        priorExpiry = due,newExpiry = next,priorAnchor = anchor,
+        priorPrice = price.takeIf { newPrice != null },priorCurrency = currency.takeIf { newPrice != null },
+        appliedPrice = newPrice,appliedCurrency = code.takeIf { newPrice != null }))
+    val appended = recorded.paid.getOrNull(paid.size) ?: return updated
+    val receipt = appended.copy(priorExpiry = due,newExpiry = next,priorAnchor = anchor,
+        priorPrice = price.takeIf { newPrice != null },priorCurrency = currency.takeIf { newPrice != null },
+        appliedPrice = newPrice,appliedCurrency = code.takeIf { newPrice != null })
+    return updated.copy(paid = paid + receipt)
+}
+
 @Composable
 internal fun RenewalSheet(
     s: Sub, selected: Bill?, manual: Boolean, purchase: Boolean,
     busy: Boolean, error: String?, cancel: () -> Unit, save: SubSave,
 ) {
     val today = LocalDate.now()
+    val manualPayment = manual && !purchase
     val quotaPurchase = purchase && s.unit == BillingUnit.QUOTA
     val termPurchase = purchase && s.unit.timed
     val setExpiry = manual || termPurchase
@@ -43,13 +64,16 @@ internal fun RenewalSheet(
     var method by remember { mutableStateOf(ResultType.PAID) }
     var count by remember { mutableStateOf("2") }
     var paymentDay by remember { mutableStateOf(today) }
-    var currency by remember(bill) { mutableStateOf(bill?.code ?: s.currency) }
-    var input by remember(bill,method) {
+    var currency by remember(bill) {
+        mutableStateOf(bill?.code ?: s.currency)
+    }
+    var input by remember(bill,method.takeUnless { manualPayment }) {
         mutableStateOf(if (method == ResultType.PREPAY) "" else if (bill == null) s.price else bill?.amount?.quantity().orEmpty())
     }
-    var permanent by remember(bill,method) { mutableStateOf(false) }
+    var permanent by remember(bill,method.takeUnless { manualPayment }) { mutableStateOf(false) }
     var fromDue by remember { mutableStateOf(!s.missingDue && s.due >= today) }
-    var rawNext by remember(bill,method,count) { mutableStateOf<LocalDate?>(null) }
+    // Both manual results extend the same term, including a user-selected end date.
+    var rawNext by remember(bill,method.takeUnless { manualPayment },count) { mutableStateOf<LocalDate?>(null) }
     var oneOff by remember { mutableStateOf(true) }
     var volume by remember { mutableStateOf(s.total) }
     var measure by remember { mutableStateOf(s.measure) }
@@ -137,23 +161,21 @@ internal fun RenewalSheet(
                     manual -> "手动续费"
                     else -> "续费"
                 }
-                val paid = if (purchase) s.buyAgain(paymentDay,currency,requireNotNull(value),next,today,volume,measure)
+                val paid = if (purchase) s.buyAgain(paymentDay,currency,requireNotNull(value),next,today,volume,measure,
+                    extendFromDue = fromDue && rawNext == null)
                     else s.record(dates,paymentDay,currency,value,today,label)
                 when {
-                    manual -> paid.copy(due = requireNotNull(next),
-                        anchor = when { rawNext != null -> next.dayOfMonth; fromDue -> s.anchor; else -> paymentDay.dayOfMonth },
-                        price = if (permanent && newCost) input else s.price,
-                        currency = if (permanent && newCost) currency else s.currency,
-                        paid = paid.paid.dropLast(1) + paid.paid.last().copy(priorExpiry = s.due,newExpiry = next))
+                    manual -> s.applyManualRenewal(paid,paymentDay,requireNotNull(next),fromDue,
+                        rawNext != null,input.takeIf { permanent && newCost },currency)
                     (changeDate || changePrice) && regular != null && next != null -> {
                         val plan = paid.copy(due = next,anchor = if (changeDate && !oneOff) next.dayOfMonth else s.anchor,
                             price = if (changePrice) input else s.price,currency = if (changePrice) currency else s.currency)
                         val revised = paid.replan(plan,regular,resume)
                         // Changing a future debit must not rewrite an unrelated overdue period.
                         if (changeDate && s.billExpiry(dates) == regular) {
-                            if (unknown) revised.copy(unknown = paid.unknown.dropLast(1) +
-                                paid.unknown.last().copy(newExpiry = next))
-                            else revised.copy(paid = paid.paid.dropLast(1) + paid.paid.last().copy(newExpiry = next))
+                            if (unknown) revised.copy(unknown = revised.unknown.dropLast(1) +
+                                revised.unknown.last().copy(newExpiry = next))
+                            else revised.copy(paid = revised.paid.dropLast(1) + revised.paid.last().copy(newExpiry = next))
                         } else revised
                     }
                     else -> paid
@@ -176,6 +198,8 @@ internal fun RenewalSheet(
                 if (bill != null) {
                     SubLine()
                     SubSelect("对应账期",bill!!.date.stamp()) { picker = RenewalField.BILL }
+                }
+                if (bill != null || manualPayment) {
                     SubLine()
                     SubSelect("本期结果",method.label) { picker = RenewalField.RESULT }
                 }
@@ -257,7 +281,8 @@ internal fun RenewalSheet(
     val back = { picker = null }
     when (picker) {
         RenewalField.RESULT -> {
-            val options = ResultType.entries.filter {
+            val options = if (manualPayment) listOf(ResultType.PAID,ResultType.UNKNOWN)
+            else ResultType.entries.filter {
                 when (it) {
                     ResultType.SKIP,ResultType.STOP,ResultType.PREPAY -> !trial
                     ResultType.FAILED -> !trial && bill!!.date <= today

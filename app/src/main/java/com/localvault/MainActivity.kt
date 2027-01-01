@@ -55,12 +55,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        widgetRoute.accept(intent)
+        widgetRoute.accept(intent.action)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) widgetRoute.accept(intent)
+        if (savedInstanceState == null) widgetRoute.accept(intent.action)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         lifecycleScope.launch { session.state.collect { capture.refresh() } }

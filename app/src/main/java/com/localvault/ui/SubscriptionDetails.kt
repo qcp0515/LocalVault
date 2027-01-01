@@ -312,6 +312,7 @@ private fun PlanSheet(s: Sub, action: Action, busy: Boolean, error: String?, can
         stop -> s.stop(day,today.plusDays(1))
         pause -> s.stop(day,day,pause = true)
         reopen -> s.restore(day,renewal).copy(price = price,anchor = if (preserve) s.anchor else day.dayOfMonth)
+            .afterTariffEdit(s)
         else -> s.copy(due = day,trialEnd = day,anchor = day.dayOfMonth)
     }
     val issue = when {

@@ -115,7 +115,8 @@ fun VaultScreen(
                                         tab, { if (homeReady) tab = it }, gate::lock, biometric,
                                         export = { exportPicker.launch("LocalVault.lvbackup") },
                                         import = { importPicker.launch(arrayOf("*/*")) },
-                                        verify = { verifyPicker.launch(arrayOf("*/*")) })
+                                        verify = { verifyPicker.launch(arrayOf("*/*")) },
+                                        widgetsReady = widgetsReady(homeReady,foreground))
                                     if (homeReady && reveal) TransferResults(transfer, model)
                                 }
                             }

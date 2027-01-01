@@ -67,9 +67,14 @@ private enum class WidgetSample(
 
 internal class WidgetRoute {
     var action by mutableStateOf("")
-    fun accept(intent: Intent) {
-        val name = intent.action ?: return
-        if (name.startsWith(PREFIX) && name.length <= 60) action = name.removePrefix(PREFIX)
+    fun accept(name: String?) {
+        val dest = name?.takeIf { it.startsWith(PREFIX) && it.length <= 60 }?.removePrefix(PREFIX)
+        action = when (dest) {
+            "password","document","subscription","generate","stats","calendar" -> dest
+            else -> dest?.takeIf { it.startsWith("date.") &&
+                runCatching { LocalDate.parse(it.removePrefix("date.")).year in 1..9999 }.getOrDefault(false)
+            }.orEmpty()
+        }
     }
 }
 internal val LocalWidgetRoute = staticCompositionLocalOf<WidgetRoute?> { null }
@@ -92,7 +97,7 @@ private val icons = intArrayOf(R.id.event_icon0,R.id.event_icon1)
 private val labels = intArrayOf(R.id.event_text0,R.id.event_text1)
 private val eventDates = intArrayOf(R.id.event_date0,R.id.event_date1)
 internal class DesktopItem(val day: LocalDate, val kind:String, val doc:Boolean=false,
-                          val name:String="", val asset:String?=null, val price:String="")
+                          val name:String="", val asset:String?=null, val price:String="", val expiry:Boolean=doc)
 
 // Until the first edit, inherit both halves of build 22's combined opt-in.
 internal data class WidgetVisibility(val names:Boolean=false, val icons:Boolean=names, val amounts:Boolean=false) {
@@ -107,7 +112,7 @@ internal data class WidgetVisibility(val names:Boolean=false, val icons:Boolean=
             name=name,
             asset=if (icons && !event.sub.icon.startsWith("pkg:"))
                 catalog.resolve(title,event.sub.icon)?.takeIf { it.file == null }?.asset else null,
-            price=if (amounts) event.text else "")
+            price=if (amounts) event.text else "",expiry=event.type == EventType.EXPIRY)
     }
 }
 
@@ -136,16 +141,41 @@ private fun Context.widgetLogo(path:String): Bitmap? = runCatching {
     tile
 }.getOrNull()
 
+internal fun weekTargets(today:LocalDate, lines:List<DesktopItem>): Map<Int,String> = buildMap {
+    put(R.id.widget_root,"calendar")
+    put(R.id.week_pending,"subscription")
+    dates.forEachIndexed { index,id ->
+        val day = today.plusDays(index.toLong())
+        val due = lines.filter { it.day == day }
+        put(id,if (due.isNotEmpty() && due.all { it.doc }) "document" else "date.$day")
+    }
+    for (i in labels.indices) {
+        val item = lines.getOrNull(i)
+        val dest = when {
+            item == null -> "calendar"
+            item.doc -> "document"
+            else -> "date.${item.day}"
+        }
+        put(eventDates[i],dest)
+        put(labels[i],dest)
+        put(icons[i],dest)
+    }
+}
+
+private val monthTargets = mapOf(R.id.widget_root to "stats", R.id.month_pending to "subscription",
+    R.id.month_expected to "calendar")
+private fun RemoteViews.bindTargets(ctx:Context,targets:Map<Int,String>) {
+    targets.forEach { (id,dest) -> setOnClickPendingIntent(id,ctx.target(dest)) }
+}
+
 internal fun weekView(ctx:Context,today:LocalDate,lines:List<DesktopItem>,pending:Int?,dark:Boolean=false) =
     RemoteViews(ctx.packageName,WidgetSample.WEEK.layout(dark)).apply {
-        val calendar = ctx.target("calendar")
-        setOnClickPendingIntent(R.id.widget_root,calendar)
+        bindTargets(ctx,weekTargets(today,lines))
         setTextViewText(R.id.week_pending, when(pending) {
             null -> "解锁刷新"
             0 -> "未来七天"
             else -> "待确认 $pending 笔"
         })
-        setOnClickPendingIntent(R.id.week_pending,ctx.target("subscription"))
         dates.forEachIndexed { index,id ->
             val day = today.plusDays(index.toLong())
             val due = lines.filter { it.day == day }
@@ -160,7 +190,6 @@ internal fun weekView(ctx:Context,today:LocalDate,lines:List<DesktopItem>,pendin
                 due.isNotEmpty() -> R.drawable.widget_marked
                 else -> R.drawable.widget_plain
             })
-            setOnClickPendingIntent(id,ctx.target(if(due.isNotEmpty() && due.all{it.doc}) "document" else "date.$day"))
         }
         for (i in labels.indices) {
             val item = lines.getOrNull(i)
@@ -176,23 +205,18 @@ internal fun weekView(ctx:Context,today:LocalDate,lines:List<DesktopItem>,pendin
                 listOf(item.kind.removePrefix(whenText),item.price,item.name)
                     .filter(String::isNotBlank).joinToString("  ")
             }
-            val dest = when {
-                item==null -> calendar
-                item.doc -> ctx.target("document")
-                else -> ctx.target("date.${item.day}")
-            }
             setTextViewText(labels[i],title)
             setTextViewText(eventDates[i],whenText)
             setViewVisibility(eventDates[i],if (item == null) View.GONE else View.VISIBLE)
-            setOnClickPendingIntent(eventDates[i],dest)
-            setOnClickPendingIntent(labels[i],dest)
-            setOnClickPendingIntent(icons[i],dest)
             val bitmap = item?.asset?.let { ctx.widgetLogo(it) }
             if (bitmap!=null) setImageViewBitmap(icons[i],bitmap)
-            else setImageViewResource(icons[i],if(item?.doc==true || item?.kind?.contains("到期")==true || item?.kind=="已过期")
+            else setImageViewResource(icons[i],if(item?.expiry==true)
                 R.drawable.widget_due else R.drawable.widget_renew)
         }
     }
+
+internal const val ringInset = 7f
+internal const val ringStroke = 10f
 
 private fun Context.monthRing(counts: List<Int>, dark: Boolean): Bitmap {
     val colors = intArrayOf(R.color.widget_paid, R.color.widget_pending, R.color.widget_expected)
@@ -203,12 +227,12 @@ private fun Context.monthRing(counts: List<Int>, dark: Boolean): Bitmap {
     canvas.scale(3f, 3f)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 10f
+        strokeWidth = ringStroke
     }
     if (pieces <= 1) {
         val neutral = if (dark) R.color.widget_dark_neutral else R.color.widget_neutral
         paint.color = getColor(if (total == 0) neutral else colors[counts.indexOfFirst { it > 0 }])
-        canvas.drawCircle(50f, 50f, 42f, paint)
+        canvas.drawCircle(50f, 50f, 50f - ringInset, paint)
     } else {
         // Thin slices cannot accommodate rounded ends without overlapping a neighbour.
         val smallest = 360f * counts.filter { it > 0 }.min() / total
@@ -220,7 +244,7 @@ private fun Context.monthRing(counts: List<Int>, dark: Boolean): Bitmap {
             if (count > 0) {
                 paint.color = getColor(colors[index])
                 val sweep = 360f * count / total
-                canvas.drawArc(8f,8f,92f,92f,angle + gap / 2f,sweep - gap,false,paint)
+                canvas.drawArc(ringInset,ringInset,100f-ringInset,100f-ringInset,angle + gap / 2f,sweep - gap,false,paint)
                 angle += sweep
             }
         }
@@ -241,17 +265,32 @@ internal fun monthView(ctx:Context,today:LocalDate,periods:List<MoneyPeriod>?,am
         setTextViewText(R.id.month_count,summary.countText)
         setContentDescription(R.id.month_count,summary.description)
         setContentDescription(R.id.month_net,"${summary.total}，查看月度明细")
-        setOnClickPendingIntent(R.id.widget_root,ctx.target("stats"))
-        setOnClickPendingIntent(R.id.month_pending,ctx.target("subscription"))
-        setOnClickPendingIntent(R.id.month_expected,ctx.target("calendar"))
+        bindTargets(ctx,monthTargets)
     }
 
+internal const val widgetPinned = "com.localvault.WIDGET_PINNED"
+
+internal fun handlePinResult(action:String?,refresh:()->Unit):Boolean {
+    if (action != widgetPinned) return false
+    refresh()
+    return true
+}
+
 open class QuickWidget(private val dark:Boolean=false) : AppWidgetProvider() {
+    override fun onReceive(context:Context,intent:Intent) {
+        if (!handlePinResult(intent.action) { desktopRevision.intValue++ }) super.onReceive(context,intent)
+    }
     override fun onUpdate(context:Context, manager:AppWidgetManager, ids:IntArray) {
         manager.updateAppWidget(ids,quickView(context,dark))
     }
 }
 class DarkQuickWidget : QuickWidget(true)
+
+// Retain only public click destinations in memory, never unlocked rows or bitmaps.
+@Volatile private var lastWeekTargets: Map<Int,String>? = null
+
+internal fun refreshTargets(updated:Long,today:LocalDate,week:Boolean,targets:Map<Int,String>?) =
+    if (updated != today.toEpochDay()) null else if (week) targets else monthTargets
 
 // The launcher owns the rendered view. No account, title, logo or amount is copied to disk here.
 // Expire stale detail on the next system refresh. A fresh unlock supplies today's summary.
@@ -259,8 +298,14 @@ abstract class SummaryWidget(private val week:Boolean, private val dark:Boolean)
     override fun onUpdate(context:Context, manager:AppWidgetManager, ids:IntArray) {
         val today=LocalDate.now()
         val prefs=context.visibility()
-        ids.filter { prefs.getLong("updated_$it",-1)!=today.toEpochDay() }.forEach {
-            manager.updateAppWidget(it,if(week) weekView(context,today,emptyList(),null,dark)
+        ids.forEach {
+            // Force-stop cancels PendingIntents even for an up-to-date view.
+            val targets = refreshTargets(prefs.getLong("updated_$it",-1),today,week,lastWeekTargets)
+            if (targets != null) {
+                val sample = if (week) WidgetSample.WEEK else WidgetSample.MONTH
+                manager.partiallyUpdateAppWidget(intArrayOf(it),RemoteViews(context.packageName,sample.layout(dark))
+                    .apply { bindTargets(context,targets) })
+            } else manager.updateAppWidget(it,if(week) weekView(context,today,emptyList(),null,dark)
                 else monthView(context,today,null,false,dark))
         }
     }
@@ -300,6 +345,7 @@ internal fun refreshDesktop(ctx:Context,rows:List<WalletRow>,catalog:Catalog,tod
             if(date!=null && date in today..end) DesktopItem(date,"证件到期",true) else null
         }
         val lines=(upcoming+documents).sortedBy { it.day }
+        lastWeekTargets = weekTargets(today,lines)
         val pending=subscriptions.sumOf { it.second.pendingCount(today) }
         weeks.forEach { (dark,ids) -> manager.updateAppWidget(ids,weekView(ctx,today,lines,pending,dark)) }
     }
@@ -338,6 +384,9 @@ private fun clearDesktopDetails(ctx:Context, includeMonth:Boolean) {
         }
     }
 }
+
+// Warm-up can have an unlocked generation while both data flows are still loading.
+internal fun widgetsReady(homeReady:Boolean, foreground:Boolean) = homeReady && foreground
 
 @Composable
 internal fun HandleWidgetLaunch(selectTab:(Int)->Unit, calendar:CalendarNavigation, generator:()->Unit) {
@@ -451,7 +500,9 @@ internal fun DesktopWidgetSettings() {
                             putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, preview)
                         }
                         val accepted = runCatching {
-                            manager.requestPinAppWidget(sample.provider(ctx,dark),extras,null)
+                            val success = PendingIntent.getBroadcast(ctx,0,
+                                Intent(ctx,QuickWidget::class.java).setAction(widgetPinned),PendingIntent.FLAG_IMMUTABLE)
+                            manager.requestPinAppWidget(sample.provider(ctx,dark),extras,success)
                         }.getOrDefault(false)
                         if (!accepted) model.report("请长按桌面空白处添加小组件")
                     }) else null
@@ -461,6 +512,8 @@ internal fun DesktopWidgetSettings() {
                     }
                 }
             }
+            Text("跨日后桌面日期可能延迟更新，解锁应用即可刷新。",Modifier.padding(horizontal=12.dp),
+                color=subDim,fontSize=13.sp)
             SubGroup {
                 SubToggle("显示内置图标",visibility.icons) { if(it) confirm="icons" else set("icons",false) }
                 SubLine()

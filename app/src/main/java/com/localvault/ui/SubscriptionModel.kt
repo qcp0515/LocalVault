@@ -29,24 +29,42 @@ internal fun LocalDate.stamp(): String = format(dateFmt)
 internal fun leadLabel(days: Int) = if (days == 0) "当天" else "提前 ${days} 天"
 internal fun transactionId() = UUID.randomUUID().toString()
 
+internal interface RenewalSnapshot {
+    val id: String
+    val priorExpiry: LocalDate?
+    val newExpiry: LocalDate?
+    val priorAnchor: Int?
+    val priorPrice: String?
+    val priorCurrency: String?
+    val appliedPrice: String?
+    val appliedCurrency: String?
+}
+
 internal data class Paid(
     val date: LocalDate, val code: String, val amount: BigDecimal, val bill: LocalDate? = null,
-    val id: String = transactionId(), val label: String = "续费", val extraBills: List<LocalDate> = emptyList(),
+    override val id: String = transactionId(), val label: String = "续费", val extraBills: List<LocalDate> = emptyList(),
     val plan: String = "", val changes: List<String> = emptyList(),
-    val priorExpiry: LocalDate? = null, val newExpiry: LocalDate? = null,
+    override val priorExpiry: LocalDate? = null, override val newExpiry: LocalDate? = null,
     val priorPurchase: PurchaseState? = null,
     // True for a billing boundary, false for an independent end date. Legacy receipts have no marker.
     val billingExpiry: Boolean? = null,
-) {
+    override val priorAnchor: Int? = null, override val priorPrice: String? = null, override val priorCurrency: String? = null,
+    // A correction can change the bank amount without changing the saved tariff.
+    override val appliedPrice: String? = null, override val appliedCurrency: String? = null,
+) : RenewalSnapshot {
     val bills get() = listOfNotNull(bill) + extraBills
     override fun toString() = "Paid(REDACTED)"
 }
 
 internal data class UnknownPaid(
-    val date: LocalDate, val code: String, val bills: List<LocalDate>, val id: String = transactionId(),
+    val date: LocalDate, val code: String, val bills: List<LocalDate>, override val id: String = transactionId(),
     val label: String = "续费", val plan: String = "",
-    val newExpiry: LocalDate? = null,
-)
+    override val newExpiry: LocalDate? = null, override val priorExpiry: LocalDate? = null,
+    override val priorAnchor: Int? = null, override val priorPrice: String? = null, override val priorCurrency: String? = null,
+    override val appliedPrice: String? = null, override val appliedCurrency: String? = null,
+) : RenewalSnapshot {
+    override fun toString() = "UnknownPaid(REDACTED)"
+}
 
 internal data class Refund(val paymentId: String, val date: LocalDate, val code: String, val amount: BigDecimal)
 internal data class Bill(
@@ -55,6 +73,7 @@ internal data class Bill(
 )
 internal data class PlanWindow(
     val schedule: Schedule, val code: String, val amount: BigDecimal?, val plan: String, val until: LocalDate,
+    val settledExpiry: LocalDate? = null,
 )
 internal data class QuotaPurchase(val start: LocalDate?, val total: String, val measure: String,
                                   val finished: LocalDate?, val depleted: Boolean)
@@ -189,6 +208,7 @@ internal fun subCard(row: WalletRow, color: Color): WalletCard {
     val s = row.subscription()
     val today = LocalDate.now()
     val pending = s.pendingCount(today)
+    // Q2: retain the existing retry-day display until the product decision.
     val next = s.nextBill(today.plusDays(1))
     val status = when {
         s.unit == BillingUnit.QUOTA -> "${s.quotaTotal?.quantity() ?: "—"} ${s.measure}"

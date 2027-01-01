@@ -13,8 +13,10 @@ internal data class PurchaseState(
     override fun toString() = "PurchaseState(REDACTED)"
 }
 
+private val Paid.isPurchase get() = label == "首购" || label == "再次购买"
+
 internal val Sub.currentPurchase: Paid? get() = if (!purchasePriced || trialStart) null else
-    paid.lastOrNull { it.label == "首购" || it.label == "再次购买" }?.takeIf {
+    paid.lastOrNull { it.isPurchase }?.takeIf {
         it.date == start && it.code == currency && amount?.compareTo(it.amount) == 0
     }
 
@@ -41,11 +43,13 @@ internal fun Sub.recoverBuild19Purchase(today: LocalDate): Sub {
 internal fun Sub.buyAgain(
     day: LocalDate, code: String, cost: BigDecimal, until: LocalDate?, today: LocalDate,
     volume: String = total, volumeUnit: String = measure,
+    extendFromDue: Boolean = false,
 ): Sub {
     require((purchasePriced || renewal == Renewal.FREE) && day <= today && (start == null || day >= start))
     if (unit.timed) require(until != null && until > day && until <= lastBillDate && (missingDue || until > due))
     else require(until == null)
-    val previous = PurchaseState(start,price,currency,renewal,anchor,beganWithTrial,unit,trialEnd,used,currentPurchase?.id)
+    val previous = PurchaseState(start,price,currency,renewal,anchor,beganWithTrial,unit,trialEnd,used,
+        paid.lastOrNull { it.isPurchase }?.id)
     val recorded = record(emptyList(),day,code,cost,today,if (renewal == Renewal.FREE && paid.isEmpty()) "首购" else "再次购买")
     val last = recorded.paid.last().copy(
         priorExpiry = due.takeIf { unit.timed && !missingDue },newExpiry = until,priorPurchase = previous)
@@ -53,7 +57,7 @@ internal fun Sub.buyAgain(
         currency = code,beganWithTrial = false)
     return when {
         unit.timed -> next.copy(renewal = Renewal.STOP,due = requireNotNull(until),missingDue = false,
-            anchor = until.dayOfMonth,trialEnd = null)
+            anchor = if (extendFromDue && fixedTerm) anchor else until.dayOfMonth,trialEnd = null)
         unit == BillingUnit.QUOTA -> next.copy(total = volume,measure = volumeUnit,finished = null,
             used = "",depletedWithoutDate = false,
             packages = packages + QuotaPurchase(start,total,measure,finished,quotaEnded))
@@ -61,7 +65,24 @@ internal fun Sub.buyAgain(
     }
 }
 
-internal fun Sub.hasLaterPurchase(id: String) = paid.any { it.priorPurchase?.paymentId == id }
+internal fun Sub.hasLaterPurchase(id: String): Boolean {
+    val pending = unknown.firstOrNull { it.id == id && it.priorExpiry != null }
+    if (pending != null) {
+        val end = pending.newExpiry ?: return false
+        return unknown.any { it.id != id && it.priorExpiry == end } || paid.any { it.priorExpiry == end }
+    }
+    // Older snapshots can lack paymentId after a tariff change. Use insertion order,
+    // since a corrected bank date need not match the order of purchases.
+    var found = false
+    for (p in paid) {
+        if (p.priorPurchase?.paymentId == id || found && p.isPurchase) return true
+        if (p.id == id) {
+            if (expirySuccessor(p) != null) return true
+            found = p.isPurchase
+        }
+    }
+    return false
+}
 
 internal fun Sub.undoLatestPurchase(p: Paid): Sub {
     val before = p.priorPurchase ?: return this

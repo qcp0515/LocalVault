@@ -18,6 +18,27 @@ import com.localvault.domain.subscription.parseAmount
 import java.math.BigDecimal
 import java.time.LocalDate
 
+internal fun netTitle(year: Int?) = year?.let { "$it 年净支出" } ?: "已记录净支出"
+
+internal fun Sub.fillPayment(p: UnknownPaid, date: LocalDate, code: String, amount: BigDecimal,
+                             until: LocalDate?): Sub {
+    val receipt = Paid(date,code,amount,p.bills.firstOrNull(),p.id,p.label,p.bills.drop(1),
+        p.plan.ifBlank { planName },priorExpiry = p.priorExpiry,newExpiry = until,
+        billingExpiry = true.takeIf { p.bills.isNotEmpty() && until != null },
+        priorAnchor = p.priorAnchor,priorPrice = p.priorPrice,priorCurrency = p.priorCurrency,
+        appliedPrice = p.appliedPrice,appliedCurrency = p.appliedCurrency)
+    // Filling an older renewal must not place it after a dependent purchase.
+    var boundary = p.newExpiry.takeIf { p.priorExpiry != null }
+    if (boundary != null) {
+        for (later in unknown.dropWhile { it.id != p.id }.drop(1)) {
+            if (later.priorExpiry == boundary && later.newExpiry != null) boundary = later.newExpiry
+        }
+    }
+    val successor = if (boundary != null) paid.indexOfFirst { it.priorExpiry == boundary } else -1
+    val updated = if (successor < 0) paid + receipt else paid.toMutableList().apply { add(successor,receipt) }
+    return copy(unknown = unknown - p,paid = updated)
+}
+
 private enum class HistoryEdit(val label: String) {
     ADD("补录支付"), PURCHASE("补记首购"), CORRECT("更正支付"), REFUND("登记退款"), FILL("补全金额"),
     EXTRA("补差价"), DOUBLE("额外扣款")
@@ -49,7 +70,7 @@ internal fun SubscriptionHistory(
         LazyColumn(Modifier.weight(1f,false),state = listState,verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 SubGroup {
-                    SubSelect("已记录净支出",s.netSummary().ifBlank { "—" })
+                    SubSelect(netTitle(year),s.netSummary(year).ifBlank { "—" })
                     s.unrecordedPurchase?.takeIf { year == null || it.year == year }?.let { day ->
                         SubLine()
                         SubSelect("补记首购",day.stamp()) { edit = HistoryEdit.PURCHASE }
@@ -136,7 +157,7 @@ internal fun SubscriptionHistory(
                     SubSelect("额外扣款","") { edit = HistoryEdit.DOUBLE }
                     if (refunds.isEmpty()) {
                         SubLine()
-                        if (s.hasLaterPurchase(item.id)) SubSelect("撤销支付记录","请先撤销后续购买")
+                        if (s.hasLaterPurchase(item.id)) SubSelect("撤销支付记录","请先撤销后续购买或续费")
                         else SubSelect("撤销支付记录","") { undo = item.id }
                     }
                 }
@@ -158,6 +179,8 @@ internal fun SubscriptionHistory(
         VaultDialog(if (skip) "恢复这个账期？" else "撤销这笔记录？",Glyph.EDIT,{ undo = null },
             DialogAction("确认撤销",destructive = true) { save(restored,null,"已撤销") },
             description = if (skip) "该期将重新列为待确认或预计。"
+                else if (s.renewal == Renewal.MANUAL && (restored.price != s.price || restored.currency != s.currency))
+                    "移除这笔本地支付，恢复之前的有效期、价格和币种。其他付款会保留，不会向平台申请退款。"
                 else if (restored.start != s.start || restored.due != s.due || restored.packages != s.packages)
                     "移除这笔本地支付并恢复上次购买信息。其他付款会保留，不会向平台申请退款。"
                 else
@@ -222,7 +245,8 @@ private fun TransactionForm(
         expiryIssue != null -> expiryIssue
         purchase && s.renewal == Renewal.ENDED && chosenExpiry?.isAfter(today) == true ->
             "已过期的订阅到期日不能晚于今天"
-        correction && bills.isEmpty() && chosenExpiry == null && suggestedExpiry != null && date != old?.date && date > suggestedExpiry ->
+        (correction || mode == HistoryEdit.FILL) && bills.isEmpty() && chosenExpiry == null &&
+            suggestedExpiry != null && date != (old?.date ?: unknown?.date) && date > suggestedExpiry ->
             "请同时更正有效期"
         correction && chosenExpiry == null && s.currentPurchase?.id == item?.id && s.fixedTerm && !s.missingDue && date > s.due ->
             "购买日期不能晚于有效期"
@@ -252,17 +276,12 @@ private fun TransactionForm(
                     chosenExpiry?.let { s.withPaymentExpiry(p.id,it) } ?: s
                 else s.correct(p.id,date,code,amount,bills,today,chosenExpiry)
             }
-            HistoryEdit.FILL -> {
-                val p = requireNotNull(unknown)
-                s.copy(unknown = s.unknown - p,paid = s.paid + Paid(date,code,amount,bills.firstOrNull(),p.id,p.label,
-                    bills.drop(1),p.plan.ifBlank { s.planName },newExpiry = suggestedExpiry,
-                    billingExpiry = true.takeIf { bills.isNotEmpty() && suggestedExpiry != null }))
-            }
+            HistoryEdit.FILL -> s.fillPayment(requireNotNull(unknown),date,code,amount,suggestedExpiry)
             HistoryEdit.PURCHASE -> s.recordPurchase(date,code,amount,today)
             else -> s.record(bills,date,code,amount,today,if (mode == HistoryEdit.ADD) "补录" else mode.label)
         }
         return chosenExpiry?.takeUnless { correction }?.let { until ->
-            updated.withPaymentExpiry(updated.paid.last().id,until)
+            updated.withPaymentExpiry(unknown?.id ?: updated.paid.last().id,until)
         } ?: updated
     }
     fun commit() {
@@ -335,7 +354,8 @@ private fun TransactionForm(
                     color = subDim,fontSize = 14.sp)
             }
             if (mode == HistoryEdit.FILL && unknown != null) {
-                TextButton({ undo(unknown.id) }) { Text("撤销支付记录",color = MaterialTheme.colorScheme.error) }
+                if (s.hasLaterPurchase(unknown.id)) SubSelect("撤销支付记录","请先撤销后续购买或续费")
+                else TextButton({ undo(unknown.id) }) { Text("撤销支付记录",color = MaterialTheme.colorScheme.error) }
             }
         }
     }

@@ -9,6 +9,10 @@ import kotlinx.coroutines.ensureActive
 import java.io.InputStream
 import java.io.OutputStream
 
+// The caller holds the Room write transaction for both the read and the save.
+internal suspend fun latestPreferences(read: suspend (String) -> WalletRow?, edit: (WalletRow) -> WalletRow) =
+    edit(read("prefs") ?: WalletRow("prefs","prefs","{}"))
+
 internal class WalletStore(private val session: VaultSession) {
     private suspend fun mutate(action: suspend VaultDatabase.(Long) -> Unit) {
         session.withVault { db, _ ->
@@ -26,6 +30,10 @@ internal class WalletStore(private val session: VaultSession) {
             session.requireGeneration(generation)
             saveWalletRow(it, clearDraft)
         }
+    }
+
+    suspend fun updatePreferences(edit: (WalletRow) -> WalletRow) = mutate {
+        saveWalletRow(latestPreferences(wallet()::get,edit))
     }
 
     suspend fun setPins(rows: List<WalletRow>, favorites: Map<String, Boolean>) = mutate { generation ->

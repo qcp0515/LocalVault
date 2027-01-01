@@ -58,7 +58,6 @@ import com.localvault.domain.model.EntrySummary
 import com.localvault.domain.security.GeneratorOptions
 import com.localvault.domain.security.PasswordStrength
 import com.localvault.domain.security.StrengthEvaluator
-import com.localvault.data.local.WalletRow
 import org.json.JSONObject
 
 internal fun EntryCategory.label() = when (this) {
@@ -79,19 +78,20 @@ internal fun EntryCategory.glyph() = when (this) {
 fun VaultHome(
     model: VaultContentViewModel, entries: List<EntrySummary>, tab: Int, selectTab: (Int) -> Unit, lock: () -> Unit,
     biometric: (Boolean) -> Unit, export: () -> Unit, import: () -> Unit, verify: () -> Unit,
+    widgetsReady: Boolean = false,
 ) {
     val navigation=LocalVaultNavigation.current
     val rows=LocalRows.current
     val prefs=remember(rows){rows.find{it.id=="prefs"}?.fields() ?: JSONObject()}
     val scope=rememberCoroutineScope()
     fun toggle(key:String,value:Boolean) {
-        scope.launch { model.putRow(WalletRow("prefs","prefs",JSONObject(prefs.toString()).put(key,value).toString())) }
+        scope.launch { model.setPreference(key,value) }
     }
     var showExport by remember { mutableStateOf(false) }
     var showPin by remember { mutableStateOf(false) }
     var icons by navigation.library
     var generator by remember { mutableStateOf(false) }
-    HandleWidgetLaunch(selectTab, navigation.calendar) { generator = true }
+    if (widgetsReady) HandleWidgetLaunch(selectTab, navigation.calendar) { generator = true }
     val importUri by model.importUri.collectAsStateWithLifecycle()
     val density=LocalDensity.current
     val showDock=WindowInsets.ime.getBottom(density)==0

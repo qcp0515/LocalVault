@@ -52,6 +52,8 @@ internal fun Sub.pendingCount(today: LocalDate): Int {
     return count - covered.count { day -> day <= today && windows.any { it.next(day) == day } }
 }
 
+// Q2 pending: cards use Bill.day (the retry date), while Bill.date stays the
+// original ledger key. Keep pendingPage's current presentation until confirmed.
 internal fun Sub.nextBill(from: LocalDate): Bill? {
     if (archived || from > lastBillDate) return null
     val next = occurrences(from,lastBillDate).firstOrNull()
@@ -75,12 +77,30 @@ internal fun Sub.planUntil(until: LocalDate): List<PlanWindow> = plans().mapNotN
     else window.copy(until = minOf(until,window.until))
 }
 
+// A saved plan edit takes ownership of the tariff, even if another edit later
+// restores its numeric value. Renewal and repurchase snapshots stay reversible.
+internal fun Sub.afterTariffEdit(previous: Sub): Sub {
+    val old = previous.amount
+    if (currency == previous.currency && (price == previous.price || old != null && amount?.compareTo(old) == 0))
+        return this
+    return copy(
+        paid = paid.map {
+            if (it.appliedPrice == null && it.appliedCurrency == null) it
+            else it.copy(appliedPrice = null,appliedCurrency = null)
+        },
+        unknown = unknown.map {
+            if (it.appliedPrice == null && it.appliedCurrency == null) it
+            else it.copy(appliedPrice = null,appliedCurrency = null)
+        }
+    )
+}
+
 // A one-off change gets its own single, bounded interval. Resume on the original grid,
 // including for a fixed-day plan where computing the next date from the moved bill drifts.
 internal fun Sub.replan(changed: Sub, effective: LocalDate, resume: LocalDate? = null): Sub {
     val history = planUntil(effective)
     val result = changed.copy(prior = history, missingDue = false,
-        beganWithTrial = trialStart || changed.trialStart)
+        beganWithTrial = trialStart || changed.trialStart).afterTariffEdit(this)
     if (resume == null || !changed.schedule.recurring) return result
     require(changed.due < resume && changed.renewal == Renewal.AUTO)
     val once = result.currentPlan.copy(until = changed.due.plusDays(1))
@@ -98,10 +118,26 @@ internal fun Sub.stop(day: LocalDate, from: LocalDate, pause: Boolean = false): 
 }
 
 internal fun Sub.archive(today: LocalDate): Sub = copy(archived = true, archivedOn = today)
+
+// Keep only settled periods so that undo can still release their original bill.
+private fun Sub.settledWindows(before: LocalDate): List<PlanWindow> {
+    val windows = plans()
+    return covered.filter { it < before }.sorted().mapNotNull { date ->
+        val index = windows.binarySearchBy(date) { it.schedule.due }.let { if (it < 0) -it - 2 else it }
+        val old = windows.getOrNull(index)?.takeIf { it.next(date) == date } ?: return@mapNotNull null
+        old.copy(schedule = old.schedule.copy(due = date),until = date.plusDays(1),
+            settledExpiry = billExpiry(listOf(date)))
+    }
+}
+
 internal fun Sub.restore(day: LocalDate, mode: Renewal): Sub {
-    val cutoff = minOf(day,archivedOn?.plusDays(1) ?: day)
     val updated = copy(archived = false,archivedOn = null,due = day,renewal = mode,trialEnd = null)
-    return if (!unit.timed) updated else replan(updated,if (renewal == Renewal.TRIAL) minOf(cutoff,due) else cutoff)
+    if (!unit.timed) return updated
+    // Restoring an archive starts a new schedule. Keep transaction snapshots,
+    // but never reopen outstanding bills or retries from the retired schedule.
+    if (archived) return updated.copy(prior = settledWindows(day),retries = emptyMap(),missingDue = false,
+        beganWithTrial = trialStart || updated.trialStart)
+    return replan(updated,if (renewal == Renewal.TRIAL) minOf(day,due) else day)
 }
 
 internal fun Sub.record(
@@ -163,7 +199,8 @@ internal fun Sub.renewed(date: LocalDate, bill: LocalDate, next: LocalDate, bill
 
 internal fun Sub.manualExpiry(date: LocalDate, fromDue: Boolean): LocalDate {
     val base = if (fromDue) due else date
-    return schedule.copy(renewal = Renewal.AUTO, due = base, anchorDay = if (fromDue && renewal == Renewal.MANUAL) anchor else base.dayOfMonth)
+    val keepAnchor = fromDue && (renewal == Renewal.MANUAL || fixedTerm)
+    return schedule.copy(renewal = Renewal.AUTO, due = base, anchorDay = if (keepAnchor) anchor else base.dayOfMonth)
         .advance()
 }
 
@@ -187,14 +224,28 @@ internal fun Sub.correct(id: String, date: LocalDate, code: String, value: BigDe
         extraBills = bills.drop(1), changes = p.changes + prior,
         newExpiry = if (p.bills == bills) p.newExpiry else billExpiry(bills),
         billingExpiry = if (p.bills == bills) p.billingExpiry else true.takeIf { bills.isNotEmpty() })
+    // Resolve the successor using the old expiry, before changing the bill link.
+    val successor = if (p.bills != bills || until != null) expirySuccessor(p) else null
+    val newEnd = until ?: next.newExpiry
+    if (successor != null && newEnd != null && newEnd != p.newExpiry)
+        require(paymentExpiryError(id,newEnd,date) == null)
     val corrected = copy(paid = paid.map {
         val before = it.priorPurchase
-        when {
-            it.id == id -> next
-            before?.paymentId == id -> it.copy(priorPurchase = before.copy(start = date,code = code,price = value.toPlainString()))
-            else -> it
+        if (it.id == id) next else {
+            val linked = if (it.id == successor?.id && newEnd != null)
+                it.copy(priorExpiry = newEnd,priorAnchor = it.correctedAnchor(newEnd)) else it
+            if (before?.paymentId != id) linked else {
+                val sameTariff = before.code == p.code && before.price.toBigDecimalOrNull()?.compareTo(p.amount) == 0
+                linked.copy(priorPurchase = before.copy(
+                    start = if (before.start == p.date) date else before.start,
+                    code = if (sameTariff) code else before.code,
+                    price = if (sameTariff && value != p.amount) value.toPlainString() else before.price))
+            }
         }
-    }, retries = retries - bills.toSet())
+    }, unknown = if (successor is UnknownPaid && newEnd != null)
+        unknown.map { if (it.id == successor.id) it.copy(priorExpiry = newEnd,priorAnchor = it.correctedAnchor(newEnd)) else it }
+        else unknown,
+        retries = retries - bills.toSet())
         .restoreDetached(p,p.bills - bills.toSet()).convertTrialIfPaid(bills)
     // Check identity against the original timestamp before changing the first
     // purchase. A manual plan's reference price is not the amount paid.
@@ -211,12 +262,20 @@ internal fun Sub.correct(id: String, date: LocalDate, code: String, value: BigDe
 internal fun Sub.undoPayment(id: String): Sub {
     require(refunds.none { it.paymentId == id } && !hasLaterPurchase(id))
     val p = paid.singleOrNull { it.id == id }
-    val bills = p?.bills ?: unknown.single { it.id == id }.bills
+    val pending = if (p == null) unknown.single { it.id == id } else null
+    val bills = p?.bills ?: requireNotNull(pending).bills
     val result = copy(paid = paid.filterNot { it.id == id }, unknown = unknown.filterNot { it.id == id })
         .restoreDetached(p,bills)
     if (p?.priorPurchase != null && currentPurchase?.id == id) return result.undoLatestPurchase(p)
-    if (p?.priorExpiry != null && p.newExpiry == due && renewal == Renewal.MANUAL && paid.lastOrNull()?.id == id) {
-        return result.copy(due = p.priorExpiry)
+    val snapshot: RenewalSnapshot = p ?: requireNotNull(pending)
+    val previous = snapshot.priorExpiry
+    if (previous != null && p?.priorPurchase == null && snapshot.newExpiry == due &&
+        renewal in setOf(Renewal.MANUAL,Renewal.STOP,Renewal.PAUSED)) {
+        val applied = snapshot.appliedPrice?.toBigDecimalOrNull()
+        val sameTariff = currency == snapshot.appliedCurrency && applied != null && amount?.compareTo(applied) == 0
+        return result.copy(due = previous,anchor = snapshot.priorAnchor ?: anchor,
+            price = if (sameTariff) snapshot.priorPrice ?: price else price,
+            currency = if (sameTariff) snapshot.priorCurrency ?: currency else currency)
     }
     val trial = prior.lastOrNull()
     if (trial?.schedule?.renewal == Renewal.TRIAL && trial.schedule.due in bills && trial.until == due &&
@@ -226,10 +285,15 @@ internal fun Sub.undoPayment(id: String): Sub {
     return result
 }
 
-internal fun Sub.netSummary(): String {
-    val codes = paid.map { it.code }.distinct()
-    return codes.joinToString(" · ") { code ->
-        (paid.filter { it.code == code }.sumOf { it.amount } -
-            refunds.filter { it.code == code }.sumOf { it.amount }).money(code)
-    }
+internal fun Sub.netSummary(year: Int? = null): String {
+    // A refund can be shown alongside the original receipt in two years.
+    // Count each movement only on its own transaction date.
+    val totals = linkedMapOf<String,BigDecimal>()
+    for (p in paid) if (year == null || p.date.year == year)
+        totals[p.code] = (totals[p.code] ?: BigDecimal.ZERO) + p.amount
+    for (r in refunds) if (year == null || r.date.year == year)
+        totals[r.code] = (totals[r.code] ?: BigDecimal.ZERO) - r.amount
+    return totals.entries.joinToString(" · ") { (code,net) ->
+        if (net.signum() < 0) "−" + net.abs().money(code) else net.money(code)
+    }.ifBlank { if (year == null) "" else "—" }
 }

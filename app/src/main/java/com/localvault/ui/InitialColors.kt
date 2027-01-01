@@ -148,9 +148,18 @@ private fun ColorSheet(paper: Boolean, letter: String, source: InitialColors, cl
                 hex = it
                 it.rgbColor()?.let { parsed -> color = parsed }
             }
-            if (hex.length != 6) Text("请输入六位色号",Modifier.padding(start = 12.dp),color = subDim,fontSize = 14.sp)
         }
     }
+}
+
+// Keep invalid edits visible. A seventh character is enough to signal overflow.
+internal fun hexEdit(input: String): String = input.removePrefix("#").take(7)
+    .map { if (it in 'a'..'f') it.uppercaseChar() else it }.joinToString("")
+
+internal fun hexIssue(hex: String): String? = when {
+    hex.any { it !in "0123456789ABCDEFabcdef" } -> "色号只能包含 0–9 和 A–F，# 仅可放在开头"
+    hex.length != 6 -> "请输入六位色号"
+    else -> null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -166,7 +175,7 @@ internal fun ColorControls(color: Color, hex: String, change: (String) -> Unit) 
             Spectrum(hsv) { next ->
                 val changed = next.color != last.color
                 last = next
-                if (changed || hex.length != 6) change(next.color.rgb())
+                if (changed || hex.rgbColor() == null) change(next.color.rgb())
             }
         } else listOf("红","绿","蓝").forEachIndexed { index,label ->
             val shift = (2-index)*8
@@ -193,11 +202,7 @@ internal fun ColorControls(color: Color, hex: String, change: (String) -> Unit) 
             }
         }
         SubLine()
-        SubInput("色号  #",hex,"六位色号",KeyboardType.Ascii,7) { input ->
-            val clean = input.removePrefix("#")
-            if (clean.length <= 6 && clean.all { it in "0123456789ABCDEFabcdef" }) {
-                change(clean.uppercase())
-            }
-        }
+        SubInput("色号  #",hex,"六位色号",KeyboardType.Ascii,Int.MAX_VALUE) { change(hexEdit(it)) }
     }
+    hexIssue(hex)?.let { Text(it,Modifier.padding(start = 12.dp),color = subDim,fontSize = 14.sp) }
 }
